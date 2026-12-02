@@ -83,6 +83,7 @@ func runStatic(args []string, rendererType string) error {
 	}
 
 	// Calculate native cell dimensions (1:1 pixel mapping), capped at terminal size
+	tui.ProbeCellSize()
 	cellW, cellH := tui.QueryCellSize()
 	nativeCols := int(math.Ceil(float64(img.Width) / cellW))
 	nativeRows := int(math.Ceil(float64(img.Height) / cellH))
@@ -162,6 +163,9 @@ func runViewer(_ *cobra.Command, args []string, rendererType string) error {
 	}
 	vpCtrl := usecase.NewViewportControlUseCase()
 	renderFrameUC := usecase.NewRenderFrameUseCase(imgRenderer, cfg.Minimap)
+
+	// Ask the terminal for its cell size before Bubbletea starts reading input
+	tui.ProbeCellSize()
 
 	// Create TUI model
 	model := tui.NewModel(img, cfg, vpCtrl, renderFrameUC)
