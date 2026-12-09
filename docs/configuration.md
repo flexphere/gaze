@@ -23,6 +23,7 @@ zoom_out     = ["-", "_"]
 reset_view   = ["0", "r"]
 fit_to_window = ["f"]
 toggle_animation = [" "]
+copy_path    = ["ctrl+o"]
 quit         = ["q", "ctrl+c", "esc"]
 ```
 
@@ -47,6 +48,7 @@ quit         = ["q", "ctrl+c", "esc"]
 | Reset view | `0`, `r` |
 | Fit to window | `f` |
 | Pause/resume animated GIF | `Space` |
+| Copy the absolute image path to the clipboard | `Ctrl+O` |
 | Quit | `q`, `Ctrl+C`, `Esc` |
 
 ## Mouse
