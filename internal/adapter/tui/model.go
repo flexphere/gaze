@@ -13,6 +13,7 @@ type Model struct {
 	keymap      KeyMap
 	vpCtrl      usecase.ViewportControlUseCase
 	renderFrame usecase.RenderFrameUseCase
+	copyPath    usecase.CopyImagePathUseCase
 
 	renderedFrame string
 	err           error
@@ -33,10 +34,29 @@ type Model struct {
 	frameIndex int
 	paused     bool
 	animGen    int
+
+	// Transient message shown in the status bar (e.g. after copying the
+	// image path). statusGen is bumped whenever a new message is set so that
+	// the clear tick of an older message does not erase a newer one.
+	statusLabel string
+	statusText  string
+	statusErr   bool
+	statusGen   int
 }
 
 // frameTickMsg advances the animation by one frame.
 type frameTickMsg struct {
+	gen int
+}
+
+// copyResultMsg reports the result of copying the image path.
+type copyResultMsg struct {
+	path string
+	err  error
+}
+
+// clearStatusMsg removes the status bar message set at generation gen.
+type clearStatusMsg struct {
 	gen int
 }
 
@@ -46,6 +66,7 @@ func NewModel(
 	cfg *domain.Config,
 	vpCtrl usecase.ViewportControlUseCase,
 	renderFrame usecase.RenderFrameUseCase,
+	copyPath usecase.CopyImagePathUseCase,
 ) Model {
 	vp := domain.NewViewport(cfg.Viewport)
 	cellW, cellH := QueryCellSize()
@@ -59,6 +80,7 @@ func NewModel(
 		keymap:      NewKeyMap(cfg.KeyBindings),
 		vpCtrl:      vpCtrl,
 		renderFrame: renderFrame,
+		copyPath:    copyPath,
 	}
 }
 
