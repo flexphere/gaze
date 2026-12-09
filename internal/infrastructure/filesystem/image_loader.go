@@ -9,6 +9,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"os"
+	"path/filepath"
 	"time"
 
 	_ "golang.org/x/image/bmp"
@@ -38,7 +39,14 @@ func NewImageLoader() *ImageLoader {
 // Load reads and decodes an image file.
 // Supports PNG, JPEG, GIF, BMP, TIFF, WebP via image.Decode.
 // Animated GIFs are additionally decoded into composited frames.
+// The returned entity's Path is absolute so that it still points at the file
+// when used from another working directory (e.g. copied to the clipboard).
 func (l *ImageLoader) Load(path string) (*domain.ImageEntity, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolving absolute path: %w", err)
+	}
+
 	data, err := os.ReadFile(path) //nolint:gosec // path is user-provided CLI argument
 	if err != nil {
 		return nil, fmt.Errorf("opening image file: %w", err)

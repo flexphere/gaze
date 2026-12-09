@@ -14,7 +14,7 @@ Clean Architectureに従う。各層の依存方向: domain ← usecase ← adap
 - **domain/**: エンティティ (ImageEntity, Viewport, Config)。外部依存なし
 - **usecase/**: ポートインターフェース定義 + ユースケース実装
 - **adapter/**: TUI (Bubbletea), Config (TOML), Renderer (Kitty)
-- **infrastructure/**: ファイルシステム画像読み込み
+- **infrastructure/**: ファイルシステム画像読み込み、クリップボードへの書き込み
 
 ### 境界ルール
 

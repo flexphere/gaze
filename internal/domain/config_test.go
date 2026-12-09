@@ -18,6 +18,9 @@ func TestDefaultConfig(t *testing.T) {
 		if len(cfg.KeyBindings.ToggleAnimation) != 1 || cfg.KeyBindings.ToggleAnimation[0] != " " {
 			t.Errorf("ToggleAnimation = %q, want [\" \"]", cfg.KeyBindings.ToggleAnimation)
 		}
+		if len(cfg.KeyBindings.CopyPath) != 1 || cfg.KeyBindings.CopyPath[0] != "ctrl+o" {
+			t.Errorf("CopyPath = %q, want [ctrl+o]", cfg.KeyBindings.CopyPath)
+		}
 	})
 
 	t.Run("mouse defaults", func(t *testing.T) {

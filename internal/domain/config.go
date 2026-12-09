@@ -12,6 +12,7 @@ type KeyBindingConfig struct {
 	FitToWindow     []string
 	ToggleMinimap   []string
 	ToggleAnimation []string
+	CopyPath        []string
 	Quit            []string
 }
 
@@ -59,6 +60,7 @@ func DefaultConfig() *Config {
 			FitToWindow:     []string{"f"},
 			ToggleMinimap:   []string{"m"},
 			ToggleAnimation: []string{" "},
+			CopyPath:        []string{"ctrl+o"},
 			Quit:            []string{"q", "ctrl+c", "esc"},
 		},
 		Mouse: MouseConfig{

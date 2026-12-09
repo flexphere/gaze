@@ -350,3 +350,35 @@ func TestImageLoader_Load_NotAnImage(t *testing.T) {
 		t.Fatal("expected error for non-image file, got nil")
 	}
 }
+
+func TestImageLoader_Load_RelativePathBecomesAbsolute(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatalf("creating sub dir: %v", err)
+	}
+	want := createTestImage(t, dir, "test.png", "png", 10, 10)
+
+	tests := []struct {
+		name string
+		cwd  string
+		path string
+	}{
+		{"file name only", dir, "test.png"},
+		{"dot prefix", dir, "./test.png"},
+		{"parent directory", sub, "../test.png"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(tt.cwd)
+
+			entity, err := NewImageLoader().Load(tt.path)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if entity.Path != want {
+				t.Errorf("Path = %q, want %q", entity.Path, want)
+			}
+		})
+	}
+}

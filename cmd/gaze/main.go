@@ -14,6 +14,7 @@ import (
 	"github.com/flexphere/gaze/internal/adapter/renderer"
 	"github.com/flexphere/gaze/internal/adapter/tui"
 	"github.com/flexphere/gaze/internal/domain"
+	"github.com/flexphere/gaze/internal/infrastructure/clipboard"
 	"github.com/flexphere/gaze/internal/infrastructure/filesystem"
 	"github.com/flexphere/gaze/internal/usecase"
 )
@@ -163,12 +164,13 @@ func runViewer(_ *cobra.Command, args []string, rendererType string) error {
 	}
 	vpCtrl := usecase.NewViewportControlUseCase()
 	renderFrameUC := usecase.NewRenderFrameUseCase(imgRenderer, cfg.Minimap)
+	copyPathUC := usecase.NewCopyImagePathUseCase(clipboard.New())
 
 	// Ask the terminal for its cell size before Bubbletea starts reading input
 	tui.ProbeCellSize()
 
 	// Create TUI model
-	model := tui.NewModel(img, cfg, vpCtrl, renderFrameUC)
+	model := tui.NewModel(img, cfg, vpCtrl, renderFrameUC, copyPathUC)
 
 	// Wire up resize callback for renderers that need it (e.g. tmux pane offset)
 	if tmuxR, ok := imgRenderer.(*renderer.TmuxRenderer); ok {

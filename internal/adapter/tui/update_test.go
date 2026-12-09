@@ -37,6 +37,19 @@ func (m *mockRenderFrame) SetFrame(index int) {
 	m.setFrameCnt++
 }
 
+type mockCopyPath struct {
+	calls int
+	err   error
+}
+
+func (m *mockCopyPath) Execute(img *domain.ImageEntity) (string, error) {
+	m.calls++
+	if m.err != nil {
+		return "", m.err
+	}
+	return img.Path, nil
+}
+
 func newTestModel() Model {
 	cfg := domain.DefaultConfig()
 	img := domain.NewImageEntity(
@@ -48,7 +61,7 @@ func newTestModel() Model {
 	vpCtrl := usecase.NewViewportControlUseCase()
 	renderer := &mockRenderFrame{output: "rendered", minimapEnabled: cfg.Minimap.Enabled}
 
-	m := NewModel(img, cfg, vpCtrl, renderer)
+	m := NewModel(img, cfg, vpCtrl, renderer, &mockCopyPath{})
 	// Simulate window size message
 	m.viewport.SetTerminalSize(80, 24)
 	m.ready = true
@@ -272,7 +285,7 @@ func newAnimatedTestModel(frameCount int) Model {
 	vpCtrl := usecase.NewViewportControlUseCase()
 	renderer := &mockRenderFrame{output: "rendered", minimapEnabled: cfg.Minimap.Enabled}
 
-	m := NewModel(img, cfg, vpCtrl, renderer)
+	m := NewModel(img, cfg, vpCtrl, renderer, &mockCopyPath{})
 	m.viewport.SetTerminalSize(80, 24)
 	m.ready = true
 	return m

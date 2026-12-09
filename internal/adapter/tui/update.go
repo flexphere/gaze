@@ -50,6 +50,35 @@ func (m Model) toggleAnimation() (tea.Model, tea.Cmd) {
 	return m, m.frameTick()
 }
 
+// statusMessageDuration is how long a transient status bar message stays.
+const statusMessageDuration = 2 * time.Second
+
+// copyImagePath copies the image path in a command so that running the
+// clipboard command does not block rendering.
+func (m Model) copyImagePath() tea.Cmd {
+	uc, img := m.copyPath, m.image
+	return func() tea.Msg {
+		path, err := uc.Execute(img)
+		return copyResultMsg{path: path, err: err}
+	}
+}
+
+// handleCopyResult shows the copy result in the status bar. A failure is not
+// stored in m.err because that would replace the image with an error screen.
+func (m Model) handleCopyResult(msg copyResultMsg) (tea.Model, tea.Cmd) {
+	m.statusGen++
+	if msg.err != nil {
+		m.statusLabel, m.statusText, m.statusErr = "Copy failed:", msg.err.Error(), true
+	} else {
+		m.statusLabel, m.statusText, m.statusErr = "Copied:", msg.path, false
+	}
+
+	gen := m.statusGen
+	return m, tea.Tick(statusMessageDuration, func(time.Time) tea.Msg {
+		return clearStatusMsg{gen: gen}
+	})
+}
+
 // Update handles messages and updates the model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -72,6 +101,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case frameTickMsg:
 		return m.handleFrameTick(msg)
+
+	case copyResultMsg:
+		return m.handleCopyResult(msg)
+
+	case clearStatusMsg:
+		if msg.gen == m.statusGen {
+			m.statusLabel, m.statusText, m.statusErr = "", "", false
+		}
+		return m, nil
 	}
 
 	return m, nil
@@ -101,6 +139,8 @@ func (m Model) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.renderFrame.SetMinimapEnabled(!m.renderFrame.MinimapEnabled())
 	case key.Matches(msg, m.keymap.ToggleAnimation):
 		return m.toggleAnimation()
+	case key.Matches(msg, m.keymap.CopyPath):
+		return m, m.copyImagePath()
 	default:
 		return m, nil
 	}

@@ -18,6 +18,7 @@ type KeyMap struct {
 	FitToWindow     key.Binding
 	ToggleMinimap   key.Binding
 	ToggleAnimation key.Binding
+	CopyPath        key.Binding
 	Quit            key.Binding
 }
 
@@ -63,6 +64,10 @@ func NewKeyMap(cfg domain.KeyBindingConfig) KeyMap {
 		ToggleAnimation: key.NewBinding(
 			key.WithKeys(cfg.ToggleAnimation...),
 			key.WithHelp("space", "pause/resume animation"),
+		),
+		CopyPath: key.NewBinding(
+			key.WithKeys(cfg.CopyPath...),
+			key.WithHelp("ctrl+o", "copy image path"),
 		),
 		Quit: key.NewBinding(
 			key.WithKeys(cfg.Quit...),
