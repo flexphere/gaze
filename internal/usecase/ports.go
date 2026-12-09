@@ -27,6 +27,11 @@ type RendererPort interface {
 	ClearMinimap() error
 }
 
+// ClipboardPort writes text to the system clipboard.
+type ClipboardPort interface {
+	Copy(text string) error
+}
+
 // ConfigLoaderPort reads configuration from persistent storage.
 type ConfigLoaderPort interface {
 	Load() (*domain.Config, error)
