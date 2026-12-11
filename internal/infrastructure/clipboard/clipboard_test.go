@@ -8,9 +8,11 @@ import (
 	"image/png"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClipboard_Copy(t *testing.T) {
@@ -228,4 +230,67 @@ func TestClipboard_CopyImage(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunCommand(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh is not available")
+	}
+
+	t.Run("passes stdin to the command", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "out")
+
+		if err := runCommand(sh, []string{"-c", `cat > "$0"`, out}, []byte("hello")); err != nil {
+			t.Fatalf("runCommand() error = %v", err)
+		}
+
+		got, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatalf("reading the command output: %v", err)
+		}
+		if string(got) != "hello" {
+			t.Errorf("command received %q, want %q", got, "hello")
+		}
+	})
+
+	t.Run("returns the exit error with stderr", func(t *testing.T) {
+		err := runCommand(sh, []string{"-c", "echo boom >&2; exit 3"}, nil)
+
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 3 {
+			t.Fatalf("runCommand() error = %v, want exit status 3", err)
+		}
+		if !strings.Contains(err.Error(), "boom") {
+			t.Errorf("error %q should contain the stderr output", err)
+		}
+	})
+
+	t.Run("does not wait for a child process that keeps stderr open", func(t *testing.T) {
+		// xclip stays in the background holding stderr after the command exits.
+		start := time.Now()
+		if err := runCommand(sh, []string{"-c", "sleep 5 >&2 & exit 0"}, nil); err != nil {
+			t.Fatalf("runCommand() error = %v", err)
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Errorf("runCommand() took %v, want it to return when the command exits", elapsed)
+		}
+	})
+
+	t.Run("removes the temporary stderr file", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("TMPDIR", dir)
+
+		if err := runCommand(sh, []string{"-c", "exit 0"}, nil); err != nil {
+			t.Fatalf("runCommand() error = %v", err)
+		}
+
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("reading the temporary directory: %v", err)
+		}
+		if len(entries) != 0 {
+			t.Errorf("temporary directory has %d entries, want none", len(entries))
+		}
+	})
 }

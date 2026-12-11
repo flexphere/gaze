@@ -144,11 +144,30 @@ func encodePNG(img image.Image) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func runCommand(name string, args []string, stdin []byte) error {
+// runCommand runs the command and waits for it to exit. Its stderr goes to a
+// temporary file instead of a pipe: xclip leaves a child process running to
+// serve the clipboard, the child inherits stderr, and reading a pipe would
+// not finish until that child exits.
+func runCommand(name string, args []string, stdin []byte) (err error) {
+	stderr, err := os.CreateTemp("", "gaze-clipboard-*.log")
+	if err != nil {
+		return fmt.Errorf("creating temporary file: %w", err)
+	}
+	defer func() {
+		if cleanErr := errors.Join(stderr.Close(), os.Remove(stderr.Name())); cleanErr != nil && err == nil {
+			err = fmt.Errorf("removing temporary file: %w", cleanErr)
+		}
+	}()
+
 	cmd := exec.Command(name, args...) //nolint:gosec // name comes from the fixed candidates lists
 	cmd.Stdin = bytes.NewReader(stdin)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	cmd.Stderr = stderr
+	if runErr := cmd.Run(); runErr != nil {
+		out, readErr := os.ReadFile(stderr.Name())
+		if readErr != nil {
+			return fmt.Errorf("%w (reading its error output: %w)", runErr, readErr)
+		}
+		return fmt.Errorf("%w: %s", runErr, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
