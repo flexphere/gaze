@@ -33,6 +33,7 @@ pan_down = ["s"]
 zoom_in = ["z"]
 toggle_animation = ["p"]
 copy_path = ["y"]
+copy_image = ["c"]
 quit = ["x"]
 
 [mouse]
@@ -65,6 +66,9 @@ pan_step = 0.1
 	}
 	if len(cfg.KeyBindings.CopyPath) != 1 || cfg.KeyBindings.CopyPath[0] != "y" {
 		t.Errorf("CopyPath = %v, want [y]", cfg.KeyBindings.CopyPath)
+	}
+	if len(cfg.KeyBindings.CopyImage) != 1 || cfg.KeyBindings.CopyImage[0] != "c" {
+		t.Errorf("CopyImage = %v, want [c]", cfg.KeyBindings.CopyImage)
 	}
 
 	// Defaults preserved for unset keys
