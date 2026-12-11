@@ -27,9 +27,12 @@ type RendererPort interface {
 	ClearMinimap() error
 }
 
-// ClipboardPort writes text to the system clipboard.
+// ClipboardPort writes to the system clipboard.
 type ClipboardPort interface {
+	// Copy writes text.
 	Copy(text string) error
+	// CopyImage writes img as image data, so it can be pasted as a picture.
+	CopyImage(img image.Image) error
 }
 
 // ConfigLoaderPort reads configuration from persistent storage.

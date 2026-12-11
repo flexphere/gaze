@@ -62,8 +62,8 @@ func TestClipboard_Copy(t *testing.T) {
 					}
 					return "", exec.ErrNotFound
 				},
-				run: func(name string, args []string, stdin string) error {
-					gotName, gotArgs, gotStdin = name, args, stdin
+				run: func(name string, args []string, stdin []byte) error {
+					gotName, gotArgs, gotStdin = name, args, string(stdin)
 					return tt.runErr
 				},
 			}

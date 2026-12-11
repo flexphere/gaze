@@ -9,8 +9,14 @@ import (
 )
 
 type mockClipboard struct {
-	copied string
-	err    error
+	copied      string
+	copiedImage image.Image
+	err         error
+}
+
+func (m *mockClipboard) CopyImage(img image.Image) error {
+	m.copiedImage = img
+	return m.err
 }
 
 func (m *mockClipboard) Copy(text string) error {
