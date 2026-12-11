@@ -19,6 +19,7 @@ type KeyMap struct {
 	ToggleMinimap   key.Binding
 	ToggleAnimation key.Binding
 	CopyPath        key.Binding
+	CopyImage       key.Binding
 	Quit            key.Binding
 }
 
@@ -68,6 +69,10 @@ func NewKeyMap(cfg domain.KeyBindingConfig) KeyMap {
 		CopyPath: key.NewBinding(
 			key.WithKeys(cfg.CopyPath...),
 			key.WithHelp("ctrl+o", "copy image path"),
+		),
+		CopyImage: key.NewBinding(
+			key.WithKeys(cfg.CopyImage...),
+			key.WithHelp("y", "copy image"),
 		),
 		Quit: key.NewBinding(
 			key.WithKeys(cfg.Quit...),

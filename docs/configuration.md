@@ -24,6 +24,7 @@ reset_view   = ["0", "r"]
 fit_to_window = ["f"]
 toggle_animation = [" "]
 copy_path    = ["ctrl+o"]
+copy_image   = ["y"]
 quit         = ["q", "ctrl+c", "esc"]
 ```
 
@@ -49,7 +50,14 @@ quit         = ["q", "ctrl+c", "esc"]
 | Fit to window | `f` |
 | Pause/resume animated GIF | `Space` |
 | Copy the absolute image path to the clipboard | `Ctrl+O` |
+| Copy the image itself to the clipboard | `y` |
 | Quit | `q`, `Ctrl+C`, `Esc` |
+
+### Copying the image
+
+`copy_image` puts the whole image on the clipboard as PNG at its original resolution, regardless of the current zoom and pan. For an animated GIF it copies the frame shown when the key is pressed.
+
+It uses `osascript` on macOS, `wl-copy` on Wayland and `xclip` on X11. `xsel` cannot copy images.
 
 ## Mouse
 

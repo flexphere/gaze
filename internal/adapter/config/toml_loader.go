@@ -30,6 +30,7 @@ type tomlKeyBindings struct {
 	ToggleMinimap   []string `toml:"toggle_minimap"`
 	ToggleAnimation []string `toml:"toggle_animation"`
 	CopyPath        []string `toml:"copy_path"`
+	CopyImage       []string `toml:"copy_image"`
 	Quit            []string `toml:"quit"`
 }
 
@@ -136,6 +137,9 @@ func mergeConfig(cfg *domain.Config, tc *tomlConfig) {
 	}
 	if len(tc.KeyBindings.CopyPath) > 0 {
 		cfg.KeyBindings.CopyPath = tc.KeyBindings.CopyPath
+	}
+	if len(tc.KeyBindings.CopyImage) > 0 {
+		cfg.KeyBindings.CopyImage = tc.KeyBindings.CopyImage
 	}
 	if len(tc.KeyBindings.Quit) > 0 {
 		cfg.KeyBindings.Quit = tc.KeyBindings.Quit

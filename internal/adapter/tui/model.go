@@ -14,6 +14,7 @@ type Model struct {
 	vpCtrl      usecase.ViewportControlUseCase
 	renderFrame usecase.RenderFrameUseCase
 	copyPath    usecase.CopyImagePathUseCase
+	copyImage   usecase.CopyImageUseCase
 
 	renderedFrame string
 	err           error
@@ -42,6 +43,12 @@ type Model struct {
 	statusText  string
 	statusErr   bool
 	statusGen   int
+
+	// copying is true while a copy command is running. Bubbletea runs
+	// commands concurrently, so a second copy started in the meantime could
+	// finish first and then be overwritten by the older one. Copy keys are
+	// ignored until the running copy reports its result.
+	copying bool
 }
 
 // frameTickMsg advances the animation by one frame.
@@ -53,6 +60,11 @@ type frameTickMsg struct {
 type copyResultMsg struct {
 	path string
 	err  error
+}
+
+// copyImageResultMsg reports the result of copying the image data.
+type copyImageResultMsg struct {
+	err error
 }
 
 // clearStatusMsg removes the status bar message set at generation gen.
@@ -67,6 +79,7 @@ func NewModel(
 	vpCtrl usecase.ViewportControlUseCase,
 	renderFrame usecase.RenderFrameUseCase,
 	copyPath usecase.CopyImagePathUseCase,
+	copyImage usecase.CopyImageUseCase,
 ) Model {
 	vp := domain.NewViewport(cfg.Viewport)
 	cellW, cellH := QueryCellSize()
@@ -81,6 +94,7 @@ func NewModel(
 		vpCtrl:      vpCtrl,
 		renderFrame: renderFrame,
 		copyPath:    copyPath,
+		copyImage:   copyImage,
 	}
 }
 

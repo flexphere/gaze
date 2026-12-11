@@ -21,6 +21,9 @@ func TestDefaultConfig(t *testing.T) {
 		if len(cfg.KeyBindings.CopyPath) != 1 || cfg.KeyBindings.CopyPath[0] != "ctrl+o" {
 			t.Errorf("CopyPath = %q, want [ctrl+o]", cfg.KeyBindings.CopyPath)
 		}
+		if len(cfg.KeyBindings.CopyImage) != 1 || cfg.KeyBindings.CopyImage[0] != "y" {
+			t.Errorf("CopyImage = %q, want [y]", cfg.KeyBindings.CopyImage)
+		}
 	})
 
 	t.Run("mouse defaults", func(t *testing.T) {
