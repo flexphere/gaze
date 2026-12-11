@@ -72,6 +72,7 @@ gaze --renderer tmux photo.png
 | `m`                    | Toggle minimap            |
 | `Space`                | Pause/resume animated GIF |
 | `Ctrl+O`               | Copy image path           |
+| `y`                    | Copy image                |
 | `q` / `Esc` / `Ctrl+C` | Quit                      |
 
 ### Mouse
@@ -99,6 +100,7 @@ fit_to_window = ["f"]
 toggle_minimap = ["m"]
 toggle_animation = [" "]
 copy_path = ["ctrl+o"]
+copy_image = ["y"]
 quit      = ["q", "ctrl+c", "esc"]
 
 [mouse]
@@ -126,14 +128,14 @@ gaze follows Clean Architecture with clear separation of concerns:
 cmd/gaze/          Entry point + dependency injection
 internal/
   domain/          Entities (ImageEntity, Viewport, Config) - no external deps
-  usecase/         Port interfaces + use cases (LoadImage, ViewportControl, RenderFrame, CopyImagePath)
+  usecase/         Port interfaces + use cases (LoadImage, ViewportControl, RenderFrame, CopyImagePath, CopyImage)
   adapter/
     tui/           Bubbletea TUI (Model/Update/View, KeyMap, StatusBar)
     config/        TOML configuration loader
     renderer/      Kitty Graphics / tmux passthrough protocol implementations
   infrastructure/
     filesystem/    Image file loading (PNG, JPEG, GIF, BMP, TIFF, WebP)
-    clipboard/     Clipboard access via pbcopy / wl-copy / xclip / xsel
+    clipboard/     Clipboard access via pbcopy / osascript / wl-copy / xclip / xsel
 ```
 
 ## Development
