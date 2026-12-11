@@ -53,6 +53,16 @@ func (m Model) toggleAnimation() (tea.Model, tea.Cmd) {
 // statusMessageDuration is how long a transient status bar message stays.
 const statusMessageDuration = 2 * time.Second
 
+// startCopy runs a copy command unless another one is still running, so that
+// the clipboard always ends up with the copy reported in the status bar.
+func (m Model) startCopy(newCmd func() tea.Cmd) (tea.Model, tea.Cmd) {
+	if m.copying {
+		return m, nil
+	}
+	m.copying = true
+	return m, newCmd()
+}
+
 // copyImagePath copies the image path in a command so that running the
 // clipboard command does not block rendering.
 func (m Model) copyImagePath() tea.Cmd {
@@ -86,6 +96,7 @@ func (m Model) handleCopyImageResult(msg copyImageResultMsg) (tea.Model, tea.Cmd
 // showCopyStatus shows a copy result in the status bar. A failure is not
 // stored in m.err because that would replace the image with an error screen.
 func (m Model) showCopyStatus(label, text string, err error) (tea.Model, tea.Cmd) {
+	m.copying = false
 	m.statusGen++
 	if err != nil {
 		m.statusLabel, m.statusText, m.statusErr = "Copy failed:", err.Error(), true
@@ -163,9 +174,9 @@ func (m Model) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keymap.ToggleAnimation):
 		return m.toggleAnimation()
 	case key.Matches(msg, m.keymap.CopyPath):
-		return m, m.copyImagePath()
+		return m.startCopy(m.copyImagePath)
 	case key.Matches(msg, m.keymap.CopyImage):
-		return m, m.copyImageData()
+		return m.startCopy(m.copyImageData)
 	default:
 		return m, nil
 	}

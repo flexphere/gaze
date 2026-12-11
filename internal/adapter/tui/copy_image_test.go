@@ -82,3 +82,40 @@ func TestUpdate_CopyImage_AnimatedCopiesShownFrame(t *testing.T) {
 		t.Errorf("copied frames = %v, want [1]", ci.frames)
 	}
 }
+
+func TestUpdate_CopyKeysIgnoredWhileCopying(t *testing.T) {
+	tests := []struct {
+		name   string
+		first  tea.KeyMsg
+		second tea.KeyMsg
+	}{
+		{name: "path copy during image copy", first: yKey, second: ctrlOKey},
+		{name: "image copy during path copy", first: ctrlOKey, second: yKey},
+		{name: "image copy during image copy", first: yKey, second: yKey},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newTestModel()
+
+			updated, firstCmd := m.Update(tt.first)
+			m = updated.(Model)
+			if firstCmd == nil {
+				t.Fatal("the first copy key should return a copy command")
+			}
+
+			updated, secondCmd := m.Update(tt.second)
+			m = updated.(Model)
+			if secondCmd != nil {
+				t.Fatal("a copy key pressed while a copy is running should be ignored")
+			}
+
+			// Once the running copy reports its result, copying works again.
+			updated, _ = m.Update(firstCmd())
+			m = updated.(Model)
+			if _, cmd := m.Update(tt.second); cmd == nil {
+				t.Error("the copy key should work again after the running copy finished")
+			}
+		})
+	}
+}

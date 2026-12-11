@@ -43,6 +43,12 @@ type Model struct {
 	statusText  string
 	statusErr   bool
 	statusGen   int
+
+	// copying is true while a copy command is running. Bubbletea runs
+	// commands concurrently, so a second copy started in the meantime could
+	// finish first and then be overwritten by the older one. Copy keys are
+	// ignored until the running copy reports its result.
+	copying bool
 }
 
 // frameTickMsg advances the animation by one frame.
