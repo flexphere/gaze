@@ -13,6 +13,7 @@ type KeyBindingConfig struct {
 	ToggleMinimap   []string
 	ToggleAnimation []string
 	CopyPath        []string
+	CopyImage       []string
 	Quit            []string
 }
 
@@ -61,6 +62,7 @@ func DefaultConfig() *Config {
 			ToggleMinimap:   []string{"m"},
 			ToggleAnimation: []string{" "},
 			CopyPath:        []string{"ctrl+o"},
+			CopyImage:       []string{"y"},
 			Quit:            []string{"q", "ctrl+c", "esc"},
 		},
 		Mouse: MouseConfig{

@@ -14,6 +14,7 @@ type Model struct {
 	vpCtrl      usecase.ViewportControlUseCase
 	renderFrame usecase.RenderFrameUseCase
 	copyPath    usecase.CopyImagePathUseCase
+	copyImage   usecase.CopyImageUseCase
 
 	renderedFrame string
 	err           error
@@ -55,6 +56,11 @@ type copyResultMsg struct {
 	err  error
 }
 
+// copyImageResultMsg reports the result of copying the image data.
+type copyImageResultMsg struct {
+	err error
+}
+
 // clearStatusMsg removes the status bar message set at generation gen.
 type clearStatusMsg struct {
 	gen int
@@ -67,6 +73,7 @@ func NewModel(
 	vpCtrl usecase.ViewportControlUseCase,
 	renderFrame usecase.RenderFrameUseCase,
 	copyPath usecase.CopyImagePathUseCase,
+	copyImage usecase.CopyImageUseCase,
 ) Model {
 	vp := domain.NewViewport(cfg.Viewport)
 	cellW, cellH := QueryCellSize()
@@ -81,6 +88,7 @@ func NewModel(
 		vpCtrl:      vpCtrl,
 		renderFrame: renderFrame,
 		copyPath:    copyPath,
+		copyImage:   copyImage,
 	}
 }
 

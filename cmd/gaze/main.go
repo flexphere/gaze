@@ -164,13 +164,15 @@ func runViewer(_ *cobra.Command, args []string, rendererType string) error {
 	}
 	vpCtrl := usecase.NewViewportControlUseCase()
 	renderFrameUC := usecase.NewRenderFrameUseCase(imgRenderer, cfg.Minimap)
-	copyPathUC := usecase.NewCopyImagePathUseCase(clipboard.New())
+	cb := clipboard.New()
+	copyPathUC := usecase.NewCopyImagePathUseCase(cb)
+	copyImageUC := usecase.NewCopyImageUseCase(cb)
 
 	// Ask the terminal for its cell size before Bubbletea starts reading input
 	tui.ProbeCellSize()
 
 	// Create TUI model
-	model := tui.NewModel(img, cfg, vpCtrl, renderFrameUC, copyPathUC)
+	model := tui.NewModel(img, cfg, vpCtrl, renderFrameUC, copyPathUC, copyImageUC)
 
 	// Wire up resize callback for renderers that need it (e.g. tmux pane offset)
 	if tmuxR, ok := imgRenderer.(*renderer.TmuxRenderer); ok {

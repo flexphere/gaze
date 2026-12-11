@@ -63,14 +63,34 @@ func (m Model) copyImagePath() tea.Cmd {
 	}
 }
 
-// handleCopyResult shows the copy result in the status bar. A failure is not
-// stored in m.err because that would replace the image with an error screen.
+// copyImageData copies the image data in a command because encoding a large
+// image and running the clipboard command would block rendering. An animated
+// image is copied as the frame shown when the key was pressed.
+func (m Model) copyImageData() tea.Cmd {
+	uc, img, frame := m.copyImage, m.image, m.frameIndex
+	return func() tea.Msg {
+		return copyImageResultMsg{err: uc.Execute(img, frame)}
+	}
+}
+
+// handleCopyResult shows the result of copying the image path.
 func (m Model) handleCopyResult(msg copyResultMsg) (tea.Model, tea.Cmd) {
+	return m.showCopyStatus("Copied:", msg.path, msg.err)
+}
+
+// handleCopyImageResult shows the result of copying the image data.
+func (m Model) handleCopyImageResult(msg copyImageResultMsg) (tea.Model, tea.Cmd) {
+	return m.showCopyStatus("Copied image:", m.image.Path, msg.err)
+}
+
+// showCopyStatus shows a copy result in the status bar. A failure is not
+// stored in m.err because that would replace the image with an error screen.
+func (m Model) showCopyStatus(label, text string, err error) (tea.Model, tea.Cmd) {
 	m.statusGen++
-	if msg.err != nil {
-		m.statusLabel, m.statusText, m.statusErr = "Copy failed:", msg.err.Error(), true
+	if err != nil {
+		m.statusLabel, m.statusText, m.statusErr = "Copy failed:", err.Error(), true
 	} else {
-		m.statusLabel, m.statusText, m.statusErr = "Copied:", msg.path, false
+		m.statusLabel, m.statusText, m.statusErr = label, text, false
 	}
 
 	gen := m.statusGen
@@ -104,6 +124,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case copyResultMsg:
 		return m.handleCopyResult(msg)
+
+	case copyImageResultMsg:
+		return m.handleCopyImageResult(msg)
 
 	case clearStatusMsg:
 		if msg.gen == m.statusGen {
@@ -141,6 +164,8 @@ func (m Model) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.toggleAnimation()
 	case key.Matches(msg, m.keymap.CopyPath):
 		return m, m.copyImagePath()
+	case key.Matches(msg, m.keymap.CopyImage):
+		return m, m.copyImageData()
 	default:
 		return m, nil
 	}

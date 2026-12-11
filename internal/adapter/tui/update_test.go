@@ -50,6 +50,18 @@ func (m *mockCopyPath) Execute(img *domain.ImageEntity) (string, error) {
 	return img.Path, nil
 }
 
+type mockCopyImage struct {
+	calls  int
+	frames []int
+	err    error
+}
+
+func (m *mockCopyImage) Execute(_ *domain.ImageEntity, frameIndex int) error {
+	m.calls++
+	m.frames = append(m.frames, frameIndex)
+	return m.err
+}
+
 func newTestModel() Model {
 	cfg := domain.DefaultConfig()
 	img := domain.NewImageEntity(
@@ -61,7 +73,7 @@ func newTestModel() Model {
 	vpCtrl := usecase.NewViewportControlUseCase()
 	renderer := &mockRenderFrame{output: "rendered", minimapEnabled: cfg.Minimap.Enabled}
 
-	m := NewModel(img, cfg, vpCtrl, renderer, &mockCopyPath{})
+	m := NewModel(img, cfg, vpCtrl, renderer, &mockCopyPath{}, &mockCopyImage{})
 	// Simulate window size message
 	m.viewport.SetTerminalSize(80, 24)
 	m.ready = true
@@ -285,7 +297,7 @@ func newAnimatedTestModel(frameCount int) Model {
 	vpCtrl := usecase.NewViewportControlUseCase()
 	renderer := &mockRenderFrame{output: "rendered", minimapEnabled: cfg.Minimap.Enabled}
 
-	m := NewModel(img, cfg, vpCtrl, renderer, &mockCopyPath{})
+	m := NewModel(img, cfg, vpCtrl, renderer, &mockCopyPath{}, &mockCopyImage{})
 	m.viewport.SetTerminalSize(80, 24)
 	m.ready = true
 	return m
