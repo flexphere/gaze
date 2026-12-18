@@ -168,7 +168,7 @@ func (m Model) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keymap.Quit):
 		// Quitting before the terminal replies to the frame in flight would
 		// leave the reply to the shell, which shows it as typed text.
-		if m.ack != nil && m.ack.waiting && m.ack.replied && !m.ack.silent {
+		if m.ack != nil && m.ack.waiting && !m.ack.silent {
 			m.ack.quitting = true
 			return m, nil
 		}

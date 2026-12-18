@@ -177,6 +177,30 @@ func TestFrameAck_QuitWaitsForReply(t *testing.T) {
 	}
 }
 
+func TestFrameAck_QuitBeforeFirstReply(t *testing.T) {
+	for _, timeout := range []bool{false, true} {
+		t.Run(map[bool]string{false: "reply", true: "timeout"}[timeout], func(t *testing.T) {
+			m, _ := newAckTestModel()
+			m, _ = sendMsgs(t, m, runeKey("+"))
+			m, cmd := sendMsgs(t, m, runeKey("q"))
+			if cmd != nil || !m.ack.quitting {
+				t.Fatal("quit did not wait for the first reply")
+			}
+			if timeout {
+				m, cmd = sendMsgs(t, m, frameAckTimeoutMsg{seq: m.ack.seq})
+			} else {
+				m, cmd = sendMsgs(t, m, okReply...)
+			}
+			if cmd == nil {
+				t.Fatal("quit did not finish")
+			}
+			if _, ok := cmd().(tea.QuitMsg); !ok {
+				t.Fatal("command is not quit")
+			}
+		})
+	}
+}
+
 func TestFrameAck_View(t *testing.T) {
 	m, _ := newAckTestModel()
 	m, _ = sendMsgs(t, m, runeKey("+"))

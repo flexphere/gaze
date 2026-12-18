@@ -36,7 +36,6 @@ type frameAck struct {
 	seq      int    // identifies the frame being waited for, for the timeout
 	frameID  string // image ID of the frame being waited for; "" if unknown
 	view     string // View output while waiting, see Model.View
-	replied  bool   // the terminal has replied to a frame at least once
 	silent   bool   // the last frame timed out without a reply
 
 	// Bubbletea has no parser for APC sequences, so a reply
@@ -98,7 +97,6 @@ func (a *frameAck) consumeReplyKey(key tea.KeyMsg) (consumed, done bool) {
 // the timeout. Taking them for the current frame would drop that frame from
 // the view before Bubbletea has written it.
 func (m Model) handleFrameReply() (tea.Model, tea.Cmd) {
-	m.ack.replied = true
 	m.ack.silent = false
 	if match := replyIDPattern.FindStringSubmatch(m.ack.reply.String()); m.ack.frameID != "" &&
 		(match == nil || match[1] != m.ack.frameID) {
