@@ -107,7 +107,7 @@ func TestXtermRenderer_Display(t *testing.T) {
 	}
 }
 
-func TestXtermRenderer_DisplayAlternatesIDs(t *testing.T) {
+func TestXtermRenderer_DisplayUsesUniqueIDs(t *testing.T) {
 	r, img, vp := newXtermTestSetup(400, 100, 40, 10)
 	if err := r.Upload(img); err != nil {
 		t.Fatal(err)
@@ -123,8 +123,27 @@ func TestXtermRenderer_DisplayAlternatesIDs(t *testing.T) {
 	if first == second {
 		t.Errorf("consecutive frames use the same ID %s", first)
 	}
-	if first != third {
-		t.Errorf("frames do not alternate between two IDs: %s, %s, %s", first, second, third)
+	if first == third || second == third {
+		t.Errorf("frames reuse IDs: %s, %s, %s", first, second, third)
+	}
+}
+
+func TestXtermRenderer_DisplayDeletesPreviousFrame(t *testing.T) {
+	r, img, vp := newXtermTestSetup(10, 10, 2, 2)
+	if err := r.Upload(img); err != nil {
+		t.Fatal(err)
+	}
+	first, err := r.Display(vp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := regexp.MustCompile(`i=\d+`).FindString(first)
+	second, err := r.Display(vp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(second, "a=d,d=I,"+id+",q=2") {
+		t.Errorf("previous frame %s was not deleted", id)
 	}
 }
 

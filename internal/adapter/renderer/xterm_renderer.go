@@ -32,10 +32,8 @@ import (
 // So each frame is cropped and scaled here to the pixel size of the image
 // area, drawn on a transparent canvas that covers the whole image area, and
 // sent with a=T. Every cell of the image area then gets a tile of the new
-// frame, which replaces whatever the previous frame left. Frames alternate
-// between two image IDs: retransmitting the displayed ID would delete its
-// tiles before the new image is decoded, and the addon draws a placeholder
-// pattern for tiles whose image is gone.
+// frame, which replaces whatever the previous frame left. Each frame uses a
+// fresh image ID so delayed replies cannot be mistaken for a newer frame.
 type XtermRenderer struct {
 	cellSize func() (width, height float64) // terminal cell size in pixels
 
@@ -43,8 +41,7 @@ type XtermRenderer struct {
 	rgbaCache map[image.Image]*image.RGBA // converted animation frames
 	canvas    *image.RGBA                 // reusable frame buffer
 
-	frameIDs   [2]uint32
-	frameIndex int // index into frameIDs of the next frame
+	frameID uint32 // most recently transmitted frame
 
 	minimap      KittyRenderer // reuses the thumbnail and indicator code
 	minimapIDs   [2]uint32
@@ -59,7 +56,6 @@ type XtermRenderer struct {
 func NewXtermRenderer(cellSize func() (width, height float64)) *XtermRenderer {
 	return &XtermRenderer{
 		cellSize:   cellSize,
-		frameIDs:   [2]uint32{atomic.AddUint32(&imageIDCounter, 1), atomic.AddUint32(&imageIDCounter, 1)},
 		minimapIDs: [2]uint32{atomic.AddUint32(&imageIDCounter, 1), atomic.AddUint32(&imageIDCounter, 1)},
 	}
 }
@@ -126,9 +122,6 @@ func (r *XtermRenderer) Display(vp *domain.Viewport) (string, error) {
 	srcRect := rect.Add(r.src.Rect.Min)
 	scaler(srcRect, dst).Scale(r.canvas, dst, r.src, srcRect, draw.Src, nil)
 
-	id := r.frameIDs[r.frameIndex]
-	r.frameIndex = 1 - r.frameIndex
-
 	payload, err := encodeRGBAZlib(r.canvas)
 	if err != nil {
 		return "", err
@@ -139,7 +132,13 @@ func (r *XtermRenderer) Display(vp *domain.Viewport) (string, error) {
 	if r.quiet {
 		control += ",q=2"
 	}
-	return "\x1b[H" + buildControlledChunks(id, control, payload.encoded), nil
+	id := atomic.AddUint32(&imageIDCounter, 1)
+	seq := "\x1b[H" + buildControlledChunks(id, control, payload.encoded)
+	if r.frameID != 0 {
+		seq += fmt.Sprintf("\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", r.frameID)
+	}
+	r.frameID = id
+	return seq, nil
 }
 
 // SuppressFrameReplies makes the terminal not reply to frames. Use it when
@@ -164,7 +163,10 @@ func scaler(src, dst image.Rectangle) draw.Interpolator {
 
 // Clear frees the transmitted images in the terminal.
 func (r *XtermRenderer) Clear() error {
-	for _, id := range append(r.frameIDs[:], r.minimapIDs[:]...) {
+	for _, id := range []uint32{r.frameID, r.minimapIDs[0], r.minimapIDs[1]} {
+		if id == 0 {
+			continue
+		}
 		fmt.Printf("\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", id)
 	}
 	return nil

@@ -219,3 +219,20 @@ func TestFrameAck_IgnoresRepliesToOtherFrames(t *testing.T) {
 		t.Errorf("the reply to image 5 did not end the wait")
 	}
 }
+
+func TestFrameAck_IgnoresTimedOutFrameReply(t *testing.T) {
+	m, rf := newAckTestModel()
+	rf.output = "\x1b_Gi=5,a=T,f=32,m=0;AAAA\x1b\\"
+	m, _ = sendMsgs(t, m, runeKey("+"))
+	m, _ = sendMsgs(t, m, frameAckTimeoutMsg{seq: m.ack.seq})
+	rf.output = "\x1b_Gi=6,a=T,f=32,m=0;AAAA\x1b\\"
+	m, _ = sendMsgs(t, m, runeKey("+"))
+	m, _ = sendMsgs(t, m, altKey("_"), runeKey("Gi=5;OK"), altKey("\\"))
+	if !m.ack.waiting {
+		t.Fatal("late reply ended the wait for the next frame")
+	}
+	m, _ = sendMsgs(t, m, altKey("_"), runeKey("Gi=6;OK"), altKey("\\"))
+	if m.ack.waiting {
+		t.Fatal("current frame reply did not end the wait")
+	}
+}
