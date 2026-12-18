@@ -70,9 +70,13 @@ func ProbeCellSize() {
 // that owns the pty answers CSI c at once, while CSI 16 t is answered by the
 // xterm.js in the app window after a round trip; ProbeCellSize would stop at
 // the first reply and fall back to 8x16, which distorts the aspect ratio.
-// This waits for the cell size reply itself, up to the same timeout.
+// This waits for both replies, up to the same timeout.
 func ProbeCellSizeAwaitingReply() {
-	probeCellSize(hasCellSizeReply)
+	probeCellSize(hasCellSizeAndDeviceAttributesReplies)
+}
+
+func hasCellSizeAndDeviceAttributesReplies(reply []byte) bool {
+	return hasCellSizeReply(reply) && hasDeviceAttributesReply(reply)
 }
 
 func probeCellSize(done func(reply []byte) bool) {
@@ -137,7 +141,7 @@ func queryCellSizeFromTerminal(done func(reply []byte) bool) (cellWidth, cellHei
 	}
 
 	reply, err := readQueryReply(int(tty.Fd()), cellSizeQueryTimeout, done)
-	if err != nil {
+	if err != nil && !errors.Is(err, errCellSizeQueryTimeout) {
 		return 0, 0, err
 	}
 
