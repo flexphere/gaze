@@ -34,6 +34,10 @@ type renderFrameUseCase struct {
 	uploadedFrame int
 }
 
+type combinedFrameRenderer interface {
+	DisplayWithMinimap(vp *domain.Viewport, cols, rows int, borderColor string) (string, error)
+}
+
 // NewRenderFrameUseCase creates a new RenderFrameUseCase.
 func NewRenderFrameUseCase(renderer RendererPort, minimapCfg domain.MinimapConfig) RenderFrameUseCase {
 	return &renderFrameUseCase{renderer: renderer, minimapCfg: minimapCfg}
@@ -55,15 +59,10 @@ func (uc *renderFrameUseCase) Execute(img *domain.ImageEntity, vp *domain.Viewpo
 		uc.uploadedFrame = uc.frame
 	}
 
-	output, err := uc.renderer.Display(vp)
-	if err != nil {
-		return "", fmt.Errorf("displaying frame: %w", err)
-	}
-
-	// Append minimap when zoomed in and enabled
+	var minimapCols, minimapRows int
 	shouldShowMinimap := false
 	if uc.minimapCfg.Enabled && vp.IsZoomed() {
-		minimapCols, minimapRows := uc.minimapSize(vp)
+		minimapCols, minimapRows = uc.minimapSize(vp)
 		if minimapCols >= minMinimapCols && minimapRows >= minMinimapRows {
 			shouldShowMinimap = true
 			if !uc.minimapUploaded {
@@ -72,13 +71,26 @@ func (uc *renderFrameUseCase) Execute(img *domain.ImageEntity, vp *domain.Viewpo
 				}
 				uc.minimapUploaded = true
 			}
+		}
+	}
 
-			mmOutput, err := uc.renderer.DisplayMinimap(vp, minimapCols, minimapRows, uc.minimapCfg.BorderColor)
+	var output string
+	var err error
+	if combined, ok := uc.renderer.(combinedFrameRenderer); ok && shouldShowMinimap {
+		output, err = combined.DisplayWithMinimap(vp, minimapCols, minimapRows, uc.minimapCfg.BorderColor)
+	} else {
+		output, err = uc.renderer.Display(vp)
+		if err == nil && shouldShowMinimap {
+			var mmOutput string
+			mmOutput, err = uc.renderer.DisplayMinimap(vp, minimapCols, minimapRows, uc.minimapCfg.BorderColor)
 			if err != nil {
 				return "", fmt.Errorf("displaying minimap: %w", err)
 			}
 			output += mmOutput
 		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("displaying frame: %w", err)
 	}
 
 	// Clear minimap when transitioning from shown to hidden

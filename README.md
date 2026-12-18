@@ -19,6 +19,7 @@ A terminal image viewer with zoom and pan support, powered by the [Kitty Graphic
 | [Ghostty](https://ghostty.org/)            | Supported                |
 | [WezTerm](https://wezfurlong.org/wezterm/) | Supported                |
 | tmux (with `allow-passthrough on`)         | Experimental (`-r tmux`) |
+| xterm.js with `@xterm/addon-image` (e.g. Paseo) | Experimental (`-r xterm`, chosen automatically in Paseo) |
 
 > Other terminals supporting the Kitty Graphics Protocol should also work.
 
@@ -53,6 +54,10 @@ gaze image.webp
 # Use inside tmux (requires: tmux set -g allow-passthrough on)
 gaze -r tmux photo.png
 gaze --renderer tmux photo.png
+
+# Use in xterm.js based terminals with the image addon
+# (chosen automatically in a Paseo terminal)
+gaze -r xterm photo.png
 ```
 
 ## Controls
@@ -132,7 +137,7 @@ internal/
   adapter/
     tui/           Bubbletea TUI (Model/Update/View, KeyMap, StatusBar)
     config/        TOML configuration loader
-    renderer/      Kitty Graphics / tmux passthrough protocol implementations
+    renderer/      Kitty Graphics / tmux passthrough / xterm.js protocol implementations
   infrastructure/
     filesystem/    Image file loading (PNG, JPEG, GIF, BMP, TIFF, WebP)
     clipboard/     Clipboard access via pbcopy / osascript / wl-copy / xclip / xsel

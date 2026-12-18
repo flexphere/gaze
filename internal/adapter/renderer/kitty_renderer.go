@@ -157,34 +157,9 @@ func (r *KittyRenderer) Display(vp *domain.Viewport) (string, error) {
 		return "", nil
 	}
 
-	// Terminal display size
-	cols := vp.TermWidth
-	rows := vp.TermHeight
-	if cols <= 0 || rows <= 0 {
+	displayCols, displayRows, ok := displayCells(vp, srcW, srcH)
+	if !ok {
 		return "", nil
-	}
-
-	// Calculate appropriate display columns/rows preserving aspect ratio
-	cellAspect := vp.CellAspect()
-	imgAspect := float64(srcW) / float64(srcH)
-	termAspect := float64(cols) / (float64(rows) * cellAspect)
-
-	var displayCols, displayRows int
-	if imgAspect > termAspect {
-		// Image is wider than terminal area
-		displayCols = cols
-		displayRows = int(math.Round(float64(cols) / imgAspect / cellAspect))
-	} else {
-		// Image is taller than terminal area
-		displayRows = rows
-		displayCols = int(math.Round(float64(rows) * cellAspect * imgAspect))
-	}
-
-	if displayCols <= 0 {
-		displayCols = 1
-	}
-	if displayRows <= 0 {
-		displayRows = 1
 	}
 
 	// Clear previous display and show new frame
@@ -198,6 +173,33 @@ func (r *KittyRenderer) Display(vp *domain.Viewport) (string, error) {
 	}
 
 	return output, nil
+}
+
+// displayCells returns how many terminal cells a srcW x srcH source rectangle
+// occupies when fitted into the viewport's terminal area, preserving its
+// aspect ratio. ok is false when the terminal area is empty.
+func displayCells(vp *domain.Viewport, srcW, srcH int) (cols, rows int, ok bool) {
+	termCols := vp.TermWidth
+	termRows := vp.TermHeight
+	if termCols <= 0 || termRows <= 0 {
+		return 0, 0, false
+	}
+
+	cellAspect := vp.CellAspect()
+	imgAspect := float64(srcW) / float64(srcH)
+	termAspect := float64(termCols) / (float64(termRows) * cellAspect)
+
+	if imgAspect > termAspect {
+		// Image is wider than terminal area
+		cols = termCols
+		rows = int(math.Round(float64(termCols) / imgAspect / cellAspect))
+	} else {
+		// Image is taller than terminal area
+		rows = termRows
+		cols = int(math.Round(float64(termRows) * cellAspect * imgAspect))
+	}
+
+	return max(cols, 1), max(rows, 1), true
 }
 
 // Clear removes the image from the terminal.
@@ -277,10 +279,51 @@ func (r *KittyRenderer) DisplayMinimap(vp *domain.Viewport, cols, rows int, bord
 		return "", nil
 	}
 
+	indicator, ok := r.minimapIndicator(vp)
+	if !ok {
+		return "", nil
+	}
+
+	startRow, startCol := minimapPosition(vp, cols, rows)
+
+	// Build placement command (always needed since main image re-render may overwrite)
+	placeCmd := fmt.Sprintf("\x1b[%d;%dH\x1b_Ga=p,i=%d,p=1,c=%d,r=%d,z=1,q=2\x1b\\",
+		startRow, startCol, r.minimapID, cols, rows)
+
+	// Skip re-upload if indicator rectangle and border color haven't changed.
+	// The image is already in terminal memory; just re-place it.
+	if !r.composeMinimap(indicator, borderColor) {
+		return placeCmd, nil
+	}
+
+	// Build all escape sequences into one string so they are output atomically.
+	// Re-transmitting with the same ID auto-replaces old data in the terminal.
+	var out strings.Builder
+
+	// 1. Upload frame with raw RGBA (f=32) — same ID auto-replaces old image
+	uploadSeq := buildRGBAUploadSequence(r.minimapID, r.minimapFrame)
+	out.WriteString(uploadSeq)
+
+	// 2. Place minimap
+	out.WriteString(placeCmd)
+
+	return out.String(), nil
+}
+
+// minimapPosition returns the 1-based row and column of the minimap's
+// top-left cell, which puts the minimap in the bottom-right corner.
+func minimapPosition(vp *domain.Viewport, cols, rows int) (row, col int) {
+	return max(vp.TermHeight-rows+1, 1), max(vp.TermWidth-cols+1, 1)
+}
+
+// minimapIndicator returns the visible area of the viewport in minimap pixel
+// coordinates (left, top, right, bottom). ok is false when the image size is
+// unknown.
+func (r *KittyRenderer) minimapIndicator(vp *domain.Viewport) (indicator [4]int, ok bool) {
 	imgW := float64(vp.ImgWidth)
 	imgH := float64(vp.ImgHeight)
 	if imgW <= 0 || imgH <= 0 {
-		return "", nil
+		return [4]int{}, false
 	}
 
 	// Calculate indicator rectangle in pixel coordinates
@@ -310,49 +353,24 @@ func (r *KittyRenderer) DisplayMinimap(vp *domain.Viewport, cols, rows int, bord
 		pxBottom = r.minimapH
 	}
 
-	// Placement position (bottom-right corner)
-	startCol := vp.TermWidth - cols + 1 // 1-based
-	startRow := vp.TermHeight - rows + 1
-	if startCol < 1 {
-		startCol = 1
-	}
-	if startRow < 1 {
-		startRow = 1
-	}
+	return [4]int{pxLeft, pxTop, pxRight, pxBottom}, true
+}
 
-	// Build placement command (always needed since main image re-render may overwrite)
-	placeCmd := fmt.Sprintf("\x1b[%d;%dH\x1b_Ga=p,i=%d,p=1,c=%d,r=%d,z=1,q=2\x1b\\",
-		startRow, startCol, r.minimapID, cols, rows)
-
-	// Skip re-upload if indicator rectangle and border color haven't changed.
-	// The image is already in terminal memory; just re-place it.
-	indicator := [4]int{pxLeft, pxTop, pxRight, pxBottom}
+// composeMinimap draws the indicator onto a copy of the minimap thumbnail in
+// minimapFrame. It returns false, leaving minimapFrame as is, when the
+// indicator and border color are the same as the last composed ones.
+func (r *KittyRenderer) composeMinimap(indicator [4]int, borderColor string) bool {
 	if r.prevCached && indicator == r.prevIndicator && borderColor == r.prevBorderColor {
-		return placeCmd, nil
+		return false
 	}
 
-	// Composite: copy base then draw indicator
 	copy(r.minimapFrame.Pix, r.minimapBase.Pix)
-	border := parseHexColor(borderColor)
-	drawRect(r.minimapFrame, pxLeft, pxTop, pxRight, pxBottom, border)
+	drawRect(r.minimapFrame, indicator[0], indicator[1], indicator[2], indicator[3], parseHexColor(borderColor))
 
-	// Build all escape sequences into one string so they are output atomically.
-	// Re-transmitting with the same ID auto-replaces old data in the terminal.
-	var out strings.Builder
-
-	// 1. Upload frame with raw RGBA (f=32) — same ID auto-replaces old image
-	uploadSeq := buildRGBAUploadSequence(r.minimapID, r.minimapFrame)
-	out.WriteString(uploadSeq)
-
-	// 2. Place minimap
-	out.WriteString(placeCmd)
-
-	// Cache indicator state
 	r.prevIndicator = indicator
 	r.prevBorderColor = borderColor
 	r.prevCached = true
-
-	return out.String(), nil
+	return true
 }
 
 // ClearMinimap removes the minimap image from the terminal.

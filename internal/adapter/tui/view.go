@@ -32,9 +32,36 @@ func (m Model) View() string {
 		return "Terminal too small. Please resize."
 	}
 
+	if m.ack != nil {
+		return m.ackedView()
+	}
+
 	// Pad with newlines so the status bar lands on the last terminal row
 	// (TermHeight excludes the status bar row).
 	return saveCursor + m.renderedFrame + restoreCursor +
 		strings.Repeat("\n", m.viewport.TermHeight) +
 		m.statusBar()
+}
+
+// ackedView renders the view for terminals that attach images to cells
+// (xterm.js). Bubbletea erases the rest of every line it redraws (EL), which
+// in such terminals erases the image too. The frame therefore goes on the
+// last line, before the status bar, so that it is drawn after Bubbletea has
+// redrawn the image rows.
+//
+// While a frame is in flight the view is frozen: a changed status bar would
+// make Bubbletea send the line, and with it the whole frame, again.
+func (m Model) ackedView() string {
+	if m.ack.waiting && m.ack.view != "" {
+		return m.ack.view
+	}
+	view := strings.Repeat("\n", m.viewport.TermHeight)
+	if m.renderedFrame != "" {
+		view += saveCursor + m.renderedFrame + restoreCursor
+	}
+	view += m.statusBar()
+	if m.ack.waiting {
+		m.ack.view = view
+	}
+	return view
 }

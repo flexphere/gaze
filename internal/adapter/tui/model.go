@@ -49,6 +49,10 @@ type Model struct {
 	// finish first and then be overwritten by the older one. Copy keys are
 	// ignored until the running copy reports its result.
 	copying bool
+
+	// ack is set by EnableFrameAck; nil for terminals that draw images
+	// synchronously.
+	ack *frameAck
 }
 
 // frameTickMsg advances the animation by one frame.

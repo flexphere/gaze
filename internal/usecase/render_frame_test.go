@@ -29,6 +29,16 @@ type mockRenderer struct {
 	minimapClearErr   error
 }
 
+type mockCombinedRenderer struct {
+	*mockRenderer
+	combinedCalls int
+}
+
+func (m *mockCombinedRenderer) DisplayWithMinimap(_ *domain.Viewport, _, _ int, _ string) (string, error) {
+	m.combinedCalls++
+	return "combined", nil
+}
+
 func (m *mockRenderer) Upload(_ *domain.ImageEntity) error {
 	m.uploadCnt++
 	return m.uploadErr
@@ -241,6 +251,22 @@ func TestRenderFrameUseCase_Execute_MinimapEnabled(t *testing.T) {
 	}
 	if renderer.minimapDisplayCnt != 1 {
 		t.Errorf("minimap display called %d times, want 1", renderer.minimapDisplayCnt)
+	}
+}
+
+func TestRenderFrameUseCase_Execute_UsesCombinedFrame(t *testing.T) {
+	renderer := &mockCombinedRenderer{mockRenderer: &mockRenderer{displayOut: "main"}}
+	uc := NewRenderFrameUseCase(renderer, domain.MinimapConfig{Enabled: true, Size: 0.2})
+	img := domain.NewImageEntity(image.NewRGBA(image.Rect(0, 0, 800, 600)), "test.png", "png")
+	vp := domain.NewViewport(domain.ViewportConfig{ZoomStep: 0.1, MinZoom: 0.1, MaxZoom: 20})
+	vp.ImgWidth, vp.ImgHeight, vp.TermWidth, vp.TermHeight, vp.ZoomLevel = 800, 600, 80, 24, 2
+	got, err := uc.Execute(img, vp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "combined" || renderer.combinedCalls != 1 || renderer.minimapUploadCnt != 1 || renderer.displayCnt != 0 || renderer.minimapDisplayCnt != 0 {
+		t.Errorf("output %q, combined %d, uploads %d, frame calls %d, minimap calls %d", got,
+			renderer.combinedCalls, renderer.minimapUploadCnt, renderer.displayCnt, renderer.minimapDisplayCnt)
 	}
 }
 
