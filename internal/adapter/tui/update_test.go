@@ -18,9 +18,11 @@ type mockRenderFrame struct {
 	minimapEnabled bool
 	frame          int
 	setFrameCnt    int
+	executeCnt     int
 }
 
 func (m *mockRenderFrame) Execute(_ *domain.ImageEntity, _ *domain.Viewport) (string, error) {
+	m.executeCnt++
 	return m.output, nil
 }
 

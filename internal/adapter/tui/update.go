@@ -30,11 +30,11 @@ func (m Model) handleFrameTick(msg frameTickMsg) (tea.Model, tea.Cmd) {
 
 	m.frameIndex = (m.frameIndex + 1) % len(m.image.Frames)
 	m.renderFrame.SetFrame(m.frameIndex)
-	m.updateFrame()
+	cmd := m.updateFrame()
 	if m.err != nil {
 		return m, nil
 	}
-	return m, m.frameTick()
+	return m, tea.Batch(cmd, m.frameTick())
 }
 
 func (m Model) toggleAnimation() (tea.Model, tea.Cmd) {
@@ -112,6 +112,15 @@ func (m Model) showCopyStatus(label, text string, err error) (tea.Model, tea.Cmd
 
 // Update handles messages and updates the model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if key, ok := msg.(tea.KeyMsg); ok && m.ack != nil {
+		if consumed, done := m.ack.consumeReplyKey(key); consumed {
+			if done {
+				return m.handleFrameReply()
+			}
+			return m, nil
+		}
+	}
+
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		if m.onResize != nil {
@@ -121,8 +130,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.viewport.SetCellAspectRatio(cellH / cellW)
 		m.viewport.SetTerminalSize(msg.Width, msg.Height-1) // -1 for status bar
 		m.ready = true
-		m.updateFrame()
-		return m, nil
+		return m, m.updateFrame()
 
 	case tea.KeyMsg:
 		return m.handleKeyMsg(msg)
@@ -139,6 +147,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case copyImageResultMsg:
 		return m.handleCopyImageResult(msg)
 
+	case frameAckTimeoutMsg:
+		if m.ack == nil {
+			return m, nil
+		}
+		return m.handleFrameAckTimeout(msg)
+
 	case clearStatusMsg:
 		if msg.gen == m.statusGen {
 			m.statusLabel, m.statusText, m.statusErr = "", "", false
@@ -152,6 +166,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, m.keymap.Quit):
+		// Quitting before the terminal replies to the frame in flight would
+		// leave the reply to the shell, which shows it as typed text.
+		if m.ack != nil && m.ack.waiting && m.ack.replied && !m.ack.silent {
+			m.ack.quitting = true
+			return m, nil
+		}
 		return m, tea.Quit
 	case key.Matches(msg, m.keymap.ZoomIn):
 		m.vpCtrl.ZoomIn(m.viewport)
@@ -181,8 +201,7 @@ func (m Model) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	m.updateFrame()
-	return m, nil
+	return m, m.updateFrame()
 }
 
 func (m Model) handleMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
@@ -208,7 +227,7 @@ func (m Model) handleMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				m.viewport.OffsetX = m.dragStartOffX - float64(dx)*pxPerCellX
 				m.viewport.OffsetY = m.dragStartOffY - float64(dy)*pxPerCellY
 				m.viewport.Clamp()
-				m.updateFrame()
+				return m, m.updateFrame()
 			}
 			return m, nil
 		}
@@ -222,14 +241,14 @@ func (m Model) handleMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case tea.MouseButtonWheelUp:
 		if m.config.Mouse.ScrollToZoom {
 			m.vpCtrl.ZoomAtPoint(m.viewport, m.config.Mouse.ScrollSensitivity, msg.X, msg.Y)
-			m.updateFrame()
+			return m, m.updateFrame()
 		}
 		return m, nil
 
 	case tea.MouseButtonWheelDown:
 		if m.config.Mouse.ScrollToZoom {
 			m.vpCtrl.ZoomAtPoint(m.viewport, -m.config.Mouse.ScrollSensitivity, msg.X, msg.Y)
-			m.updateFrame()
+			return m, m.updateFrame()
 		}
 		return m, nil
 	}
@@ -237,14 +256,26 @@ func (m Model) handleMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) updateFrame() {
+// updateFrame renders the current view into renderedFrame. With frame ack
+// enabled it returns the timeout command for the frame it sent, and while a
+// frame is in flight it only marks the view dirty.
+func (m *Model) updateFrame() tea.Cmd {
 	if !m.ready {
-		return
+		return nil
+	}
+	if m.ack != nil && m.ack.waiting {
+		m.ack.dirty = true
+		return nil
 	}
 	output, err := m.renderFrame.Execute(m.image, m.viewport)
 	if err != nil {
 		m.err = err
-		return
+		return nil
 	}
 	m.renderedFrame = output
+	if m.ack == nil || output == "" {
+		return nil
+	}
+
+	return m.ack.waitForFrame()
 }

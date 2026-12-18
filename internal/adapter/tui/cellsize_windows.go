@@ -14,6 +14,9 @@ func QueryCellSize() (cellWidth, cellHeight float64) {
 // ProbeCellSize does nothing on Windows: QueryCellSize always returns the default.
 func ProbeCellSize() {}
 
+// ProbeCellSizeAwaitingReply does nothing on Windows, like ProbeCellSize.
+func ProbeCellSizeAwaitingReply() {}
+
 // QueryTerminalSize returns (0, 0) on Windows as TIOCGWINSZ is not available.
 func QueryTerminalSize() (cols, rows int) {
 	return 0, 0

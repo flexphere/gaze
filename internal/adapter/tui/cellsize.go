@@ -62,11 +62,25 @@ func QueryCellSize() (cellWidth, cellHeight float64) {
 // reading input. When the terminal does not answer, QueryCellSize keeps
 // falling back to 8x16.
 func ProbeCellSize() {
+	probeCellSize(hasDeviceAttributesReply)
+}
+
+// ProbeCellSizeAwaitingReply is ProbeCellSize for terminals where the device
+// attributes reply comes before the cell size reply. In Paseo the daemon
+// that owns the pty answers CSI c at once, while CSI 16 t is answered by the
+// xterm.js in the app window after a round trip; ProbeCellSize would stop at
+// the first reply and fall back to 8x16, which distorts the aspect ratio.
+// This waits for the cell size reply itself, up to the same timeout.
+func ProbeCellSizeAwaitingReply() {
+	probeCellSize(hasCellSizeReply)
+}
+
+func probeCellSize(done func(reply []byte) bool) {
 	if _, _, ok := cellSizeFromWinsize(); ok {
 		return
 	}
 
-	if w, h, err := queryCellSizeFromTerminal(); err == nil {
+	if w, h, err := queryCellSizeFromTerminal(done); err == nil {
 		probedCellWidth, probedCellHeight = w, h
 	}
 }
@@ -97,7 +111,7 @@ func cellSizeFromWinsize() (cellWidth, cellHeight float64, ok bool) {
 	return float64(ws.Xpixel) / float64(ws.Col), float64(ws.Ypixel) / float64(ws.Row), true
 }
 
-func queryCellSizeFromTerminal() (cellWidth, cellHeight float64, err error) {
+func queryCellSizeFromTerminal(done func(reply []byte) bool) (cellWidth, cellHeight float64, err error) {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
 		return 0, 0, fmt.Errorf("opening terminal: %w", err)
@@ -122,7 +136,7 @@ func queryCellSizeFromTerminal() (cellWidth, cellHeight float64, err error) {
 		return 0, 0, fmt.Errorf("writing cell size query: %w", err)
 	}
 
-	reply, err := readQueryReply(int(tty.Fd()), cellSizeQueryTimeout)
+	reply, err := readQueryReply(int(tty.Fd()), cellSizeQueryTimeout, done)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -134,14 +148,14 @@ func queryCellSizeFromTerminal() (cellWidth, cellHeight float64, err error) {
 	return w, h, nil
 }
 
-// readQueryReply reads from fd until the reply to the device attributes
-// query arrives or timeout passes.
-func readQueryReply(fd int, timeout time.Duration) ([]byte, error) {
+// readQueryReply reads from fd until done reports the reply complete or
+// timeout passes.
+func readQueryReply(fd int, timeout time.Duration, done func(reply []byte) bool) ([]byte, error) {
 	deadline := time.Now().Add(timeout)
 	var reply []byte
 	chunk := make([]byte, 64)
 
-	for !hasDeviceAttributesReply(reply) {
+	for !done(reply) {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
 			return reply, errCellSizeQueryTimeout
@@ -177,6 +191,12 @@ func readQueryReply(fd int, timeout time.Duration) ([]byte, error) {
 func hasDeviceAttributesReply(reply []byte) bool {
 	start := bytes.Index(reply, []byte("\x1b[?"))
 	return start >= 0 && bytes.IndexByte(reply[start:], 'c') >= 0
+}
+
+// hasCellSizeReply reports whether reply holds a complete CSI 16 t reply.
+func hasCellSizeReply(reply []byte) bool {
+	_, _, ok := parseCellSizeReply(reply)
+	return ok
 }
 
 // parseCellSizeReply extracts the cell size from a CSI 16 t reply

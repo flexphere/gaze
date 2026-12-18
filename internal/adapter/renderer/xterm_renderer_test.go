@@ -1,0 +1,192 @@
+package renderer
+
+import (
+	"bytes"
+	"compress/zlib"
+	"encoding/base64"
+	"image"
+	"image/color"
+	"io"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/flexphere/gaze/internal/domain"
+)
+
+var kittyAPC = regexp.MustCompile(`\x1b_G([^;]*);([^\x1b]*)\x1b\\`)
+
+// decodeXtermFrame joins the chunks of one transmission and returns the
+// control keys of the first chunk and the inflated pixels.
+func decodeXtermFrame(t *testing.T, seq string) (string, []byte) {
+	t.Helper()
+	matches := kittyAPC.FindAllStringSubmatch(seq, -1)
+	if len(matches) == 0 {
+		t.Fatalf("no Kitty graphics sequence in %q", seq)
+	}
+	var encoded strings.Builder
+	for _, m := range matches {
+		encoded.WriteString(m[2])
+	}
+	compressed, err := base64.StdEncoding.DecodeString(encoded.String())
+	if err != nil {
+		t.Fatalf("decoding base64: %v", err)
+	}
+	zr, err := zlib.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		t.Fatalf("opening zlib stream: %v", err)
+	}
+	pix, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("inflating: %v", err)
+	}
+	return matches[0][1], pix
+}
+
+func newXtermTestSetup(imgW, imgH, cols, rows int) (*XtermRenderer, *domain.ImageEntity, *domain.Viewport) {
+	src := image.NewRGBA(image.Rect(0, 0, imgW, imgH))
+	for i := range src.Pix {
+		src.Pix[i] = 0xff
+	}
+	img := domain.NewImageEntity(src, "test.png", "png")
+	vp := domain.NewViewport(domain.DefaultConfig().Viewport)
+	vp.SetCellAspectRatio(2)
+	vp.SetTerminalSize(cols, rows)
+	vp.SetImageSize(imgW, imgH)
+	r := NewXtermRenderer(func() (float64, float64) { return 8, 16 })
+	return r, img, vp
+}
+
+func TestXtermRenderer_Display(t *testing.T) {
+	tests := []struct {
+		name        string
+		imgW, imgH  int
+		opaqueRight int // pixels from the left that hold the image on row 0
+	}{
+		// 400x100 fits 40x5 cells (320x80 px): the image fills 40x(320/4/16=5) cells.
+		{"wide image fills the width", 400, 100, 320},
+		// 100x400 fits 10 rows: 10 rows * 16 px = 160 px high, 40 px wide.
+		{"tall image is letterboxed on the right", 100, 400, 40},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, img, vp := newXtermTestSetup(tt.imgW, tt.imgH, 40, 10)
+			if err := r.Upload(img); err != nil {
+				t.Fatal(err)
+			}
+
+			seq, err := r.Display(vp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(seq, "\x1b[H") {
+				t.Errorf("sequence does not start at the top-left cell: %q", seq[:10])
+			}
+			control, pix := decodeXtermFrame(t, seq)
+			for _, key := range []string{"a=T", "f=32", "s=320", "v=160", "o=z", "c=40", "r=10", "C=1"} {
+				if !strings.Contains(","+control+",", ","+key+",") {
+					t.Errorf("control %q lacks %s", control, key)
+				}
+			}
+			if strings.Contains(control, "q=") {
+				t.Errorf("control %q suppresses the reply that paces frames", control)
+			}
+			if got, want := len(pix), 320*160*4; got != want {
+				t.Fatalf("pixel bytes = %d, want %d", got, want)
+			}
+			alpha := func(x, y int) byte { return pix[(y*320+x)*4+3] }
+			if alpha(0, 0) != 0xff || alpha(tt.opaqueRight-1, 0) != 0xff {
+				t.Errorf("image area is not opaque")
+			}
+			if tt.opaqueRight < 320 && alpha(tt.opaqueRight, 0) != 0 {
+				t.Errorf("letterbox at x=%d is not transparent", tt.opaqueRight)
+			}
+		})
+	}
+}
+
+func TestXtermRenderer_DisplayAlternatesIDs(t *testing.T) {
+	r, img, vp := newXtermTestSetup(400, 100, 40, 10)
+	if err := r.Upload(img); err != nil {
+		t.Fatal(err)
+	}
+	idOf := func() string {
+		seq, err := r.Display(vp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return regexp.MustCompile(`i=\d+`).FindString(seq)
+	}
+	first, second, third := idOf(), idOf(), idOf()
+	if first == second {
+		t.Errorf("consecutive frames use the same ID %s", first)
+	}
+	if first != third {
+		t.Errorf("frames do not alternate between two IDs: %s, %s, %s", first, second, third)
+	}
+}
+
+func TestXtermRenderer_DisplayMinimap(t *testing.T) {
+	r, img, vp := newXtermTestSetup(400, 400, 40, 10)
+	if err := r.Upload(img); err != nil {
+		t.Fatal(err)
+	}
+	vp.ZoomIn()
+	if err := r.UploadMinimap(img, 8, 4, vp.CellAspect()); err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := r.DisplayMinimap(vp, 8, 4, "#ff0000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(first, "\x1b[7;33H") {
+		t.Errorf("minimap is not moved to the bottom-right corner: %q", first[:10])
+	}
+	if !strings.Contains(first, "a=T,f=32") {
+		t.Errorf("first minimap is not transmitted: %q", first[:40])
+	}
+
+	again, err := r.DisplayMinimap(vp, 8, 4, "#ff0000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantID := regexp.MustCompile(`i=\d+`).FindString(first)
+	if want := "\x1b[7;33H\x1b_Ga=p," + wantID + ",c=8,r=4,C=1,q=2\x1b\\"; again != want {
+		t.Errorf("unchanged minimap = %q, want placement %q", again, want)
+	}
+
+	vp.PanByStep(0, 1) // the image is narrower than the terminal, so only vertical pan moves
+	moved, err := r.DisplayMinimap(vp, 8, 4, "#ff0000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(moved, "a=T,f=32") || strings.Contains(moved, wantID+",") {
+		t.Errorf("moved indicator is not transmitted to the other ID: %q", moved)
+	}
+}
+
+func TestXtermRenderer_UploadFrameConvertsOnce(t *testing.T) {
+	r := NewXtermRenderer(func() (float64, float64) { return 8, 16 })
+	frame := image.NewPaletted(image.Rect(0, 0, 2, 2), color.Palette{color.White})
+	if err := r.UploadFrame(frame); err != nil {
+		t.Fatal(err)
+	}
+	first := r.src
+	if err := r.UploadFrame(frame); err != nil {
+		t.Fatal(err)
+	}
+	if r.src != first {
+		t.Errorf("frame was converted again")
+	}
+}
+
+func TestBuildControlledChunks(t *testing.T) {
+	encoded := strings.Repeat("A", 4096+10)
+	got := buildControlledChunks(7, "a=T,f=32", encoded)
+	want := "\x1b_Gi=7,a=T,f=32,m=1;" + strings.Repeat("A", 4096) + "\x1b\\" +
+		"\x1b_Gi=7,m=0;" + strings.Repeat("A", 10) + "\x1b\\"
+	if got != want {
+		t.Errorf("buildControlledChunks() = %q, want %q", got, want)
+	}
+}

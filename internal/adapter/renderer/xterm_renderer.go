@@ -1,0 +1,250 @@
+package renderer
+
+import (
+	"bytes"
+	"compress/zlib"
+	"encoding/base64"
+	"fmt"
+	"image"
+	"math"
+	"strings"
+	"sync/atomic"
+
+	"golang.org/x/image/draw"
+
+	"github.com/flexphere/gaze/internal/domain"
+)
+
+// XtermRenderer implements RendererPort for xterm.js with @xterm/addon-image
+// (used by Paseo, VS Code and other web based terminals). The addon speaks
+// the Kitty graphics protocol but differs from kitty in ways that break
+// KittyRenderer:
+//
+//   - The addon attaches an image to the cells it covers, one tile per cell.
+//     Writing to or erasing a cell (Bubbletea appends EL to the lines it
+//     redraws) drops that tile, so a frame must be drawn after Bubbletea's
+//     own output, and a smaller frame leaves the tiles of a larger previous
+//     frame behind.
+//   - Every placement decodes the whole transmitted image again, then crops
+//     and scales it in the browser. Placing a source rectangle of a large
+//     image on each zoom or pan is slow.
+//
+// So each frame is cropped and scaled here to the pixel size of the image
+// area, drawn on a transparent canvas that covers the whole image area, and
+// sent with a=T. Every cell of the image area then gets a tile of the new
+// frame, which replaces whatever the previous frame left. Frames alternate
+// between two image IDs: retransmitting the displayed ID would delete its
+// tiles before the new image is decoded, and the addon draws a placeholder
+// pattern for tiles whose image is gone.
+type XtermRenderer struct {
+	cellSize func() (width, height float64) // terminal cell size in pixels
+
+	src       *image.RGBA                 // frame being shown, converted for fast scaling
+	rgbaCache map[image.Image]*image.RGBA // converted animation frames
+	canvas    *image.RGBA                 // reusable frame buffer
+
+	frameIDs   [2]uint32
+	frameIndex int // index into frameIDs of the next frame
+
+	minimap      KittyRenderer // reuses the thumbnail and indicator code
+	minimapIDs   [2]uint32
+	minimapIndex int // index into minimapIDs of the shown minimap
+	minimapSent  bool
+
+	quiet bool // suppress the reply to each frame, see SuppressFrameReplies
+}
+
+// NewXtermRenderer creates an XtermRenderer. cellSize reports the terminal
+// cell size in pixels; it is called on every frame so that it follows font
+// size changes.
+func NewXtermRenderer(cellSize func() (width, height float64)) *XtermRenderer {
+	return &XtermRenderer{
+		cellSize:   cellSize,
+		frameIDs:   [2]uint32{atomic.AddUint32(&imageIDCounter, 1), atomic.AddUint32(&imageIDCounter, 1)},
+		minimapIDs: [2]uint32{atomic.AddUint32(&imageIDCounter, 1), atomic.AddUint32(&imageIDCounter, 1)},
+	}
+}
+
+// Upload keeps the image for Display. Nothing is sent to the terminal: each
+// frame is transmitted already cropped and scaled.
+func (r *XtermRenderer) Upload(img *domain.ImageEntity) error {
+	r.src = r.toRGBA(img.Source)
+	return nil
+}
+
+// UploadFrame selects the animation frame that the next Display draws.
+func (r *XtermRenderer) UploadFrame(src image.Image) error {
+	r.src = r.toRGBA(src)
+	return nil
+}
+
+// toRGBA converts src to *image.RGBA, for which x/image/draw has a fast
+// scaling path. Animation frames are converted once and reused.
+func (r *XtermRenderer) toRGBA(src image.Image) *image.RGBA {
+	if rgba, ok := src.(*image.RGBA); ok {
+		return rgba
+	}
+	if rgba, ok := r.rgbaCache[src]; ok {
+		return rgba
+	}
+	rgba := image.NewRGBA(src.Bounds())
+	draw.Draw(rgba, rgba.Bounds(), src, src.Bounds().Min, draw.Src)
+	if r.rgbaCache == nil {
+		r.rgbaCache = make(map[image.Image]*image.RGBA)
+	}
+	r.rgbaCache[src] = rgba
+	return rgba
+}
+
+// Display returns the escape sequence that draws the visible part of the
+// image over the whole image area, with the cursor at its top-left cell.
+// The cursor does not move (C=1).
+func (r *XtermRenderer) Display(vp *domain.Viewport) (string, error) {
+	if r.src == nil {
+		return "", nil
+	}
+	rect := vp.VisibleRect()
+	if rect.Dx() <= 0 || rect.Dy() <= 0 {
+		return "", nil
+	}
+	displayCols, displayRows, ok := displayCells(vp, rect.Dx(), rect.Dy())
+	if !ok {
+		return "", nil
+	}
+
+	cellW, cellH := r.cellSize()
+	canvasW := max(int(math.Round(float64(vp.TermWidth)*cellW)), 1)
+	canvasH := max(int(math.Round(float64(vp.TermHeight)*cellH)), 1)
+	if r.canvas == nil || r.canvas.Rect.Dx() != canvasW || r.canvas.Rect.Dy() != canvasH {
+		r.canvas = image.NewRGBA(image.Rect(0, 0, canvasW, canvasH))
+	} else {
+		clear(r.canvas.Pix)
+	}
+
+	dst := image.Rect(0, 0,
+		min(int(math.Round(float64(displayCols)*cellW)), canvasW),
+		min(int(math.Round(float64(displayRows)*cellH)), canvasH))
+	srcRect := rect.Add(r.src.Rect.Min)
+	// Bilinear scaling keeps a frame within a few milliseconds even for a
+	// full screen; the terminal scales with similar quality in kitty.
+	draw.ApproxBiLinear.Scale(r.canvas, dst, r.src, srcRect, draw.Src, nil)
+
+	id := r.frameIDs[r.frameIndex]
+	r.frameIndex = 1 - r.frameIndex
+
+	payload, err := encodeRGBAZlib(r.canvas)
+	if err != nil {
+		return "", err
+	}
+	// Without q=2 the addon replies after the frame is drawn, which tells the
+	// TUI when to send the next one (see tui.frameAck).
+	control := fmt.Sprintf("a=T,%s,c=%d,r=%d,C=1", payload.format, vp.TermWidth, vp.TermHeight)
+	if r.quiet {
+		control += ",q=2"
+	}
+	return "\x1b[H" + buildControlledChunks(id, control, payload.encoded), nil
+}
+
+// SuppressFrameReplies makes the terminal not reply to frames. Use it when
+// nothing reads the replies (--static), as they would otherwise show up in
+// the shell as typed text.
+func (r *XtermRenderer) SuppressFrameReplies() {
+	r.quiet = true
+}
+
+// Clear frees the transmitted images in the terminal.
+func (r *XtermRenderer) Clear() error {
+	for _, id := range append(r.frameIDs[:], r.minimapIDs[:]...) {
+		fmt.Printf("\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", id)
+	}
+	return nil
+}
+
+// UploadMinimap prepares the minimap thumbnail. It is transmitted by
+// DisplayMinimap together with the indicator.
+func (r *XtermRenderer) UploadMinimap(img *domain.ImageEntity, cols, rows int, cellAspect float64) error {
+	r.minimap.prepareMinimapBase(img, cols, rows, cellAspect)
+	r.minimapSent = false
+	return nil
+}
+
+// DisplayMinimap returns the sequence that draws the minimap in the
+// bottom-right corner. It must come after the frame from Display, whose
+// tiles it replaces. When the indicator has not moved, the transmitted
+// minimap is placed again instead of being sent anew.
+func (r *XtermRenderer) DisplayMinimap(vp *domain.Viewport, cols, rows int, borderColor string) (string, error) {
+	if r.minimap.minimapBase == nil || cols <= 0 || rows <= 0 {
+		return "", nil
+	}
+	indicator, ok := r.minimap.minimapIndicator(vp)
+	if !ok {
+		return "", nil
+	}
+
+	row, col := minimapPosition(vp, cols, rows)
+	pos := fmt.Sprintf("\x1b[%d;%dH", row, col)
+
+	if !r.minimap.composeMinimap(indicator, borderColor) && r.minimapSent {
+		return pos + fmt.Sprintf("\x1b_Ga=p,i=%d,c=%d,r=%d,C=1,q=2\x1b\\",
+			r.minimapIDs[r.minimapIndex], cols, rows), nil
+	}
+
+	// Transmit to the ID that is not shown, for the same reason as frames.
+	r.minimapIndex = 1 - r.minimapIndex
+	r.minimapSent = true
+	frame := r.minimap.minimapFrame
+	encoded := base64.StdEncoding.EncodeToString(densePix(frame))
+	control := fmt.Sprintf("a=T,f=32,s=%d,v=%d,c=%d,r=%d,C=1,q=2",
+		frame.Rect.Dx(), frame.Rect.Dy(), cols, rows)
+	return pos + buildControlledChunks(r.minimapIDs[r.minimapIndex], control, encoded), nil
+}
+
+// ClearMinimap does nothing: the next frame covers the minimap's cells.
+func (r *XtermRenderer) ClearMinimap() error {
+	r.minimap.prevCached = false
+	return nil
+}
+
+// encodeRGBAZlib encodes img as zlib-compressed raw RGBA (f=32,o=z). The
+// addon inflates it with the browser's DecompressionStream and wraps it in
+// ImageData, so the browser does not decode a PNG. BestSpeed keeps encoding
+// at a few milliseconds per frame; the transparent letterbox and the flat
+// areas of screenshots compress well even at this level.
+func encodeRGBAZlib(img *image.RGBA) (framePayload, error) {
+	var buf bytes.Buffer
+	zw, err := zlib.NewWriterLevel(&buf, zlib.BestSpeed)
+	if err != nil {
+		return framePayload{}, fmt.Errorf("compressing frame: %w", err)
+	}
+	if _, err := zw.Write(densePix(img)); err != nil {
+		return framePayload{}, fmt.Errorf("compressing frame: %w", err)
+	}
+	if err := zw.Close(); err != nil {
+		return framePayload{}, fmt.Errorf("compressing frame: %w", err)
+	}
+	return framePayload{
+		format:  fmt.Sprintf("f=32,s=%d,v=%d,o=z", img.Rect.Dx(), img.Rect.Dy()),
+		encoded: base64.StdEncoding.EncodeToString(buf.Bytes()),
+	}, nil
+}
+
+// buildControlledChunks splits encoded into Kitty graphics escape sequences.
+// The first chunk carries the control keys; the rest only the ID and the
+// continuation flag.
+func buildControlledChunks(id uint32, control, encoded string) string {
+	var out strings.Builder
+	const chunkSize = 4096
+	for i := 0; i < len(encoded) || i == 0; i += chunkSize {
+		end := min(i+chunkSize, len(encoded))
+		more := 0
+		if end < len(encoded) {
+			more = 1
+		}
+		if i == 0 {
+			fmt.Fprintf(&out, "\x1b_Gi=%d,%s,m=%d;%s\x1b\\", id, control, more, encoded[i:end])
+		} else {
+			fmt.Fprintf(&out, "\x1b_Gi=%d,m=%d;%s\x1b\\", id, more, encoded[i:end])
+		}
+	}
+	return out.String()
+}
