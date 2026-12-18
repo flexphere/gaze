@@ -147,6 +147,63 @@ func TestXtermRenderer_DisplayDeletesPreviousFrame(t *testing.T) {
 	}
 }
 
+func TestXtermRenderer_DisplayPreservesStraightAlpha(t *testing.T) {
+	r, _, vp := newXtermTestSetup(1, 1, 1, 1)
+	r.cellSize = func() (float64, float64) { return 1, 1 }
+	src := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	src.SetNRGBA(0, 0, color.NRGBA{R: 200, G: 100, B: 50, A: 128})
+	if err := r.Upload(domain.NewImageEntity(src, "test.png", "png")); err != nil {
+		t.Fatal(err)
+	}
+	seq, err := r.Display(vp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pix := decodeXtermFrame(t, seq)
+	want := []byte{199, 99, 49, 128}
+	if !bytes.Equal(pix, want) {
+		t.Errorf("pixels = %v, want %v", pix, want)
+	}
+}
+
+func TestXtermRenderer_DisplayWithMinimapSendsOneImage(t *testing.T) {
+	r, img, vp := newXtermTestSetup(400, 400, 40, 10)
+	if err := r.Upload(img); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UploadMinimap(img, 8, 4, vp.CellAspect()); err != nil {
+		t.Fatal(err)
+	}
+	vp.ZoomIn()
+	seq, err := r.DisplayWithMinimap(vp, 8, 4, "#ff0000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches := kittyAPC.FindAllStringSubmatch(seq, -1)
+	transmissions := 0
+	for _, match := range matches {
+		if strings.Contains(match[1], "a=T") {
+			transmissions++
+		}
+	}
+	if transmissions != 1 {
+		t.Fatalf("image transmissions = %d, want 1", transmissions)
+	}
+	_, pix := decodeXtermFrame(t, seq)
+	foundRed := false
+	for y := 96; y < 160; y++ {
+		for x := 256; x < 320; x++ {
+			i := (y*320 + x) * 4
+			if pix[i] > 180 && pix[i+1] < 50 && pix[i+2] < 50 {
+				foundRed = true
+			}
+		}
+	}
+	if !foundRed {
+		t.Error("minimap indicator is missing from the frame")
+	}
+}
+
 func TestXtermRenderer_DisplayMinimap(t *testing.T) {
 	r, img, vp := newXtermTestSetup(400, 400, 40, 10)
 	if err := r.Upload(img); err != nil {
@@ -169,14 +226,49 @@ func TestXtermRenderer_DisplayMinimap(t *testing.T) {
 	}
 
 	// The frame overwrites the minimap's tiles, which deletes it in the
-	// addon, so an unchanged minimap is still transmitted, to the other ID.
+	// addon, so an unchanged minimap is still transmitted to the other ID.
 	again, err := r.DisplayMinimap(vp, 8, 4, "#ff0000")
 	if err != nil {
 		t.Fatal(err)
 	}
 	firstID := regexp.MustCompile(`i=\d+`).FindString(first)
-	if !strings.Contains(again, "a=T,f=32") || strings.Contains(again, firstID+",") {
-		t.Errorf("unchanged minimap is not transmitted to the other ID: %q", again)
+	secondID := regexp.MustCompile(`i=\d+`).FindString(again)
+	if !strings.Contains(again, "a=T,f=32") || secondID == firstID {
+		t.Errorf("unchanged minimap IDs = %s, %s", firstID, secondID)
+	}
+}
+
+func TestXtermRenderer_DisplayMinimapPreservesStraightAlpha(t *testing.T) {
+	r, _, vp := newXtermTestSetup(16, 16, 4, 4)
+	src := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			src.SetNRGBA(x, y, color.NRGBA{R: 200, G: 100, B: 50, A: 128})
+		}
+	}
+	img := domain.NewImageEntity(src, "test.png", "png")
+	if err := r.UploadMinimap(img, 4, 4, vp.CellAspect()); err != nil {
+		t.Fatal(err)
+	}
+	seq, err := r.DisplayMinimap(vp, 4, 4, "#ff0000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := kittyAPC.FindStringSubmatch(seq)
+	if match == nil {
+		t.Fatal("missing minimap")
+	}
+	pix, err := base64.StdEncoding.DecodeString(match[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := r.minimap.minimapW
+	center := pix[(w*2+2)*4:][:4]
+	if !bytes.Equal(center, []byte{199, 99, 49, 128}) {
+		t.Errorf("thumbnail pixel = %v", center)
+	}
+	if !bytes.Equal(pix[:4], []byte{255, 0, 0, 230}) {
+		t.Errorf("border pixel = %v", pix[:4])
 	}
 }
 

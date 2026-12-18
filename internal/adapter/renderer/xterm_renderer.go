@@ -45,7 +45,7 @@ type XtermRenderer struct {
 
 	minimap      KittyRenderer // reuses the thumbnail and indicator code
 	minimapIDs   [2]uint32
-	minimapIndex int // index into minimapIDs of the shown minimap
+	minimapIndex int
 
 	quiet bool // suppress the reply to each frame, see SuppressFrameReplies
 }
@@ -95,6 +95,15 @@ func (r *XtermRenderer) toRGBA(src image.Image) *image.RGBA {
 // image over the whole image area, with the cursor at its top-left cell.
 // The cursor does not move (C=1).
 func (r *XtermRenderer) Display(vp *domain.Viewport) (string, error) {
+	return r.display(vp, 0, 0, "")
+}
+
+// DisplayWithMinimap sends the image and minimap as one frame.
+func (r *XtermRenderer) DisplayWithMinimap(vp *domain.Viewport, cols, rows int, borderColor string) (string, error) {
+	return r.display(vp, cols, rows, borderColor)
+}
+
+func (r *XtermRenderer) display(vp *domain.Viewport, cols, rows int, borderColor string) (string, error) {
 	if r.src == nil {
 		return "", nil
 	}
@@ -122,7 +131,23 @@ func (r *XtermRenderer) Display(vp *domain.Viewport) (string, error) {
 	srcRect := rect.Add(r.src.Rect.Min)
 	scaler(srcRect, dst).Scale(r.canvas, dst, r.src, srcRect, draw.Src, nil)
 
-	payload, err := encodeRGBAZlib(r.canvas)
+	straight := image.NewNRGBA(r.canvas.Bounds())
+	draw.Draw(straight, straight.Bounds(), r.canvas, r.canvas.Bounds().Min, draw.Src)
+	if cols > 0 && rows > 0 && r.minimap.minimapBase != nil {
+		indicator, ok := r.minimap.minimapIndicator(vp)
+		if ok {
+			base := r.minimap.minimapBase
+			minimap := image.NewNRGBA(base.Bounds())
+			draw.Draw(minimap, minimap.Bounds(), base, base.Bounds().Min, draw.Src)
+			pixels := &image.RGBA{Pix: minimap.Pix, Stride: minimap.Stride, Rect: minimap.Rect}
+			drawRect(pixels, indicator[0], indicator[1], indicator[2], indicator[3], parseHexColor(borderColor))
+			row, col := minimapPosition(vp, cols, rows)
+			dst := image.Rect(int(math.Round(float64(col-1)*cellW)), int(math.Round(float64(row-1)*cellH)),
+				int(math.Round(float64(col-1+cols)*cellW)), int(math.Round(float64(row-1+rows)*cellH)))
+			draw.ApproxBiLinear.Scale(straight, dst, minimap, minimap.Bounds(), draw.Src, nil)
+		}
+	}
+	payload, err := encodeNRGBAZlib(straight)
 	if err != nil {
 		return "", err
 	}
@@ -195,17 +220,18 @@ func (r *XtermRenderer) DisplayMinimap(vp *domain.Viewport, cols, rows int, bord
 	if !ok {
 		return "", nil
 	}
-	r.minimap.composeMinimap(indicator, borderColor)
-
-	// Transmit to the ID that is not shown, for the same reason as frames.
-	r.minimapIndex = 1 - r.minimapIndex
-	frame := r.minimap.minimapFrame
-	encoded := base64.StdEncoding.EncodeToString(densePix(frame))
+	base := r.minimap.minimapBase
+	frame := image.NewNRGBA(base.Bounds())
+	draw.Draw(frame, frame.Bounds(), base, base.Bounds().Min, draw.Src)
+	// drawRect writes straight color bytes; the thumbnail is straight alpha too.
+	straight := &image.RGBA{Pix: frame.Pix, Stride: frame.Stride, Rect: frame.Rect}
+	drawRect(straight, indicator[0], indicator[1], indicator[2], indicator[3], parseHexColor(borderColor))
+	encoded := base64.StdEncoding.EncodeToString(frame.Pix)
 	control := fmt.Sprintf("a=T,f=32,s=%d,v=%d,c=%d,r=%d,C=1,q=2",
 		frame.Rect.Dx(), frame.Rect.Dy(), cols, rows)
 	row, col := minimapPosition(vp, cols, rows)
-	return fmt.Sprintf("\x1b[%d;%dH", row, col) +
-		buildControlledChunks(r.minimapIDs[r.minimapIndex], control, encoded), nil
+	r.minimapIndex = 1 - r.minimapIndex
+	return fmt.Sprintf("\x1b[%d;%dH", row, col) + buildControlledChunks(r.minimapIDs[r.minimapIndex], control, encoded), nil
 }
 
 // ClearMinimap does nothing: the next frame covers the minimap's cells.
@@ -213,25 +239,25 @@ func (r *XtermRenderer) ClearMinimap() error {
 	return nil
 }
 
-// encodeRGBAZlib encodes img as zlib-compressed raw RGBA (f=32,o=z). The
+// encodeNRGBAZlib encodes img as zlib-compressed raw RGBA (f=32,o=z). The
 // addon inflates it with the browser's DecompressionStream and wraps it in
 // ImageData, so the browser does not decode a PNG. BestSpeed keeps encoding
 // at a few milliseconds per frame; the transparent letterbox and the flat
 // areas of screenshots compress well even at this level.
-func encodeRGBAZlib(img *image.RGBA) (framePayload, error) {
+func encodeNRGBAZlib(straight *image.NRGBA) (framePayload, error) {
 	var buf bytes.Buffer
 	zw, err := zlib.NewWriterLevel(&buf, zlib.BestSpeed)
 	if err != nil {
 		return framePayload{}, fmt.Errorf("compressing frame: %w", err)
 	}
-	if _, err := zw.Write(densePix(img)); err != nil {
+	if _, err := zw.Write(straight.Pix); err != nil {
 		return framePayload{}, fmt.Errorf("compressing frame: %w", err)
 	}
 	if err := zw.Close(); err != nil {
 		return framePayload{}, fmt.Errorf("compressing frame: %w", err)
 	}
 	return framePayload{
-		format:  fmt.Sprintf("f=32,s=%d,v=%d,o=z", img.Rect.Dx(), img.Rect.Dy()),
+		format:  fmt.Sprintf("f=32,s=%d,v=%d,o=z", straight.Rect.Dx(), straight.Rect.Dy()),
 		encoded: base64.StdEncoding.EncodeToString(buf.Bytes()),
 	}, nil
 }
