@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/image/draw"
+
 	"github.com/flexphere/gaze/internal/domain"
 )
 
@@ -147,22 +149,15 @@ func TestXtermRenderer_DisplayMinimap(t *testing.T) {
 		t.Errorf("first minimap is not transmitted: %q", first[:40])
 	}
 
+	// The frame overwrites the minimap's tiles, which deletes it in the
+	// addon, so an unchanged minimap is still transmitted, to the other ID.
 	again, err := r.DisplayMinimap(vp, 8, 4, "#ff0000")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantID := regexp.MustCompile(`i=\d+`).FindString(first)
-	if want := "\x1b[7;33H\x1b_Ga=p," + wantID + ",c=8,r=4,C=1,q=2\x1b\\"; again != want {
-		t.Errorf("unchanged minimap = %q, want placement %q", again, want)
-	}
-
-	vp.PanByStep(0, 1) // the image is narrower than the terminal, so only vertical pan moves
-	moved, err := r.DisplayMinimap(vp, 8, 4, "#ff0000")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(moved, "a=T,f=32") || strings.Contains(moved, wantID+",") {
-		t.Errorf("moved indicator is not transmitted to the other ID: %q", moved)
+	firstID := regexp.MustCompile(`i=\d+`).FindString(first)
+	if !strings.Contains(again, "a=T,f=32") || strings.Contains(again, firstID+",") {
+		t.Errorf("unchanged minimap is not transmitted to the other ID: %q", again)
 	}
 }
 
@@ -188,5 +183,25 @@ func TestBuildControlledChunks(t *testing.T) {
 		"\x1b_Gi=7,m=0;" + strings.Repeat("A", 10) + "\x1b\\"
 	if got != want {
 		t.Errorf("buildControlledChunks() = %q, want %q", got, want)
+	}
+}
+
+func TestScaler(t *testing.T) {
+	dst := image.Rect(0, 0, 100, 100)
+	tests := []struct {
+		name string
+		src  image.Rectangle
+		want draw.Interpolator
+	}{
+		{"enlarging", image.Rect(0, 0, 50, 50), draw.ApproxBiLinear},
+		{"shrinking a little", image.Rect(0, 0, 199, 150), draw.ApproxBiLinear},
+		{"shrinking to half", image.Rect(0, 0, 200, 100), draw.BiLinear},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := scaler(tt.src, dst); got != tt.want {
+				t.Errorf("scaler() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

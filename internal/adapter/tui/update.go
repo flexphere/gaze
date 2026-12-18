@@ -277,5 +277,5 @@ func (m *Model) updateFrame() tea.Cmd {
 		return nil
 	}
 
-	return m.ack.waitForFrame()
+	return m.ack.waitForFrame(output)
 }

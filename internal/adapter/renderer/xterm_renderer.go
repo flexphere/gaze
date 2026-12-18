@@ -49,7 +49,6 @@ type XtermRenderer struct {
 	minimap      KittyRenderer // reuses the thumbnail and indicator code
 	minimapIDs   [2]uint32
 	minimapIndex int // index into minimapIDs of the shown minimap
-	minimapSent  bool
 
 	quiet bool // suppress the reply to each frame, see SuppressFrameReplies
 }
@@ -125,9 +124,7 @@ func (r *XtermRenderer) Display(vp *domain.Viewport) (string, error) {
 		min(int(math.Round(float64(displayCols)*cellW)), canvasW),
 		min(int(math.Round(float64(displayRows)*cellH)), canvasH))
 	srcRect := rect.Add(r.src.Rect.Min)
-	// Bilinear scaling keeps a frame within a few milliseconds even for a
-	// full screen; the terminal scales with similar quality in kitty.
-	draw.ApproxBiLinear.Scale(r.canvas, dst, r.src, srcRect, draw.Src, nil)
+	scaler(srcRect, dst).Scale(r.canvas, dst, r.src, srcRect, draw.Src, nil)
 
 	id := r.frameIDs[r.frameIndex]
 	r.frameIndex = 1 - r.frameIndex
@@ -152,6 +149,19 @@ func (r *XtermRenderer) SuppressFrameReplies() {
 	r.quiet = true
 }
 
+// scaler picks the interpolator for scaling src to dst. ApproxBiLinear
+// samples only the source pixels next to each destination pixel, which
+// takes about 10 ms for a full screen frame regardless of the source size.
+// When shrinking to less than half, it skips source pixels and drops thin
+// lines and small text, so BiLinear, which averages over all of them, is
+// used instead (about 50 ms for a 4000x2250 source shrunk to 1600x900).
+func scaler(src, dst image.Rectangle) draw.Interpolator {
+	if src.Dx() >= 2*dst.Dx() || src.Dy() >= 2*dst.Dy() {
+		return draw.BiLinear
+	}
+	return draw.ApproxBiLinear
+}
+
 // Clear frees the transmitted images in the terminal.
 func (r *XtermRenderer) Clear() error {
 	for _, id := range append(r.frameIDs[:], r.minimapIDs[:]...) {
@@ -164,14 +174,17 @@ func (r *XtermRenderer) Clear() error {
 // DisplayMinimap together with the indicator.
 func (r *XtermRenderer) UploadMinimap(img *domain.ImageEntity, cols, rows int, cellAspect float64) error {
 	r.minimap.prepareMinimapBase(img, cols, rows, cellAspect)
-	r.minimapSent = false
 	return nil
 }
 
 // DisplayMinimap returns the sequence that draws the minimap in the
 // bottom-right corner. It must come after the frame from Display, whose
-// tiles it replaces. When the indicator has not moved, the transmitted
-// minimap is placed again instead of being sent anew.
+// tiles it replaces.
+//
+// The minimap is transmitted with every frame even when the indicator has
+// not moved: the frame overwrites all tiles of the shown minimap, and the
+// addon then deletes the transmitted image too, so placing it again (a=p)
+// would fail with ENOENT.
 func (r *XtermRenderer) DisplayMinimap(vp *domain.Viewport, cols, rows int, borderColor string) (string, error) {
 	if r.minimap.minimapBase == nil || cols <= 0 || rows <= 0 {
 		return "", nil
@@ -180,28 +193,21 @@ func (r *XtermRenderer) DisplayMinimap(vp *domain.Viewport, cols, rows int, bord
 	if !ok {
 		return "", nil
 	}
-
-	row, col := minimapPosition(vp, cols, rows)
-	pos := fmt.Sprintf("\x1b[%d;%dH", row, col)
-
-	if !r.minimap.composeMinimap(indicator, borderColor) && r.minimapSent {
-		return pos + fmt.Sprintf("\x1b_Ga=p,i=%d,c=%d,r=%d,C=1,q=2\x1b\\",
-			r.minimapIDs[r.minimapIndex], cols, rows), nil
-	}
+	r.minimap.composeMinimap(indicator, borderColor)
 
 	// Transmit to the ID that is not shown, for the same reason as frames.
 	r.minimapIndex = 1 - r.minimapIndex
-	r.minimapSent = true
 	frame := r.minimap.minimapFrame
 	encoded := base64.StdEncoding.EncodeToString(densePix(frame))
 	control := fmt.Sprintf("a=T,f=32,s=%d,v=%d,c=%d,r=%d,C=1,q=2",
 		frame.Rect.Dx(), frame.Rect.Dy(), cols, rows)
-	return pos + buildControlledChunks(r.minimapIDs[r.minimapIndex], control, encoded), nil
+	row, col := minimapPosition(vp, cols, rows)
+	return fmt.Sprintf("\x1b[%d;%dH", row, col) +
+		buildControlledChunks(r.minimapIDs[r.minimapIndex], control, encoded), nil
 }
 
 // ClearMinimap does nothing: the next frame covers the minimap's cells.
 func (r *XtermRenderer) ClearMinimap() error {
-	r.minimap.prevCached = false
 	return nil
 }
 

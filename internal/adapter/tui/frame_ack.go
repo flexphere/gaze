@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"regexp"
 	"strings"
 	"time"
 
@@ -33,6 +34,7 @@ type frameAck struct {
 	dirty    bool   // the view changed while waiting
 	quitting bool   // quit was requested while waiting
 	seq      int    // identifies the frame being waited for, for the timeout
+	frameID  string // image ID of the frame being waited for; "" if unknown
 	view     string // View output while waiting, see Model.View
 	replied  bool   // the terminal has replied to a frame at least once
 	silent   bool   // the last frame timed out without a reply
@@ -56,8 +58,16 @@ func (m *Model) EnableFrameAck() {
 	m.ack = &frameAck{}
 }
 
+// frameIDPattern finds the image ID of a frame that asks for a reply. The
+// frame comes first in the output, before the minimap.
+var frameIDPattern = regexp.MustCompile(`\x1b_Gi=(\d+),a=T`)
+
+// replyIDPattern finds the image ID in a reply such as "Gi=3;OK".
+var replyIDPattern = regexp.MustCompile(`^Gi=(\d+)[,;]`)
+
 // consumeReplyKey feeds key to the reply parser. It returns consumed when
-// key belongs to a graphics reply, and done when it completed one.
+// key belongs to a graphics reply, and done when it completed one, which
+// is then in a.reply.
 func (a *frameAck) consumeReplyKey(key tea.KeyMsg) (consumed, done bool) {
 	switch {
 	case key.Alt && key.Type == tea.KeyRunes && string(key.Runes) == "_":
@@ -82,10 +92,18 @@ func (a *frameAck) consumeReplyKey(key tea.KeyMsg) (consumed, done bool) {
 	}
 }
 
-// handleFrameReply finishes the frame in flight after the terminal replied.
+// handleFrameReply finishes the frame in flight after the terminal replied
+// to it. Replies to earlier frames are ignored: Bubbletea sends a frozen
+// view again when it repaints (e.g. on resize), and a reply can come after
+// the timeout. Taking them for the current frame would drop that frame from
+// the view before Bubbletea has written it.
 func (m Model) handleFrameReply() (tea.Model, tea.Cmd) {
 	m.ack.replied = true
 	m.ack.silent = false
+	if match := replyIDPattern.FindStringSubmatch(m.ack.reply.String()); m.ack.frameID != "" &&
+		(match == nil || match[1] != m.ack.frameID) {
+		return m, nil
+	}
 	return m.finishFrame()
 }
 
@@ -121,10 +139,14 @@ func (m Model) finishFrame() (tea.Model, tea.Cmd) {
 	return m, m.updateFrame()
 }
 
-// waitForFrame marks a frame as sent and returns the command that ends the
+// waitForFrame marks frame as sent and returns the command that ends the
 // wait when the terminal does not reply.
-func (a *frameAck) waitForFrame() tea.Cmd {
+func (a *frameAck) waitForFrame(frame string) tea.Cmd {
 	a.waiting = true
+	a.frameID = ""
+	if match := frameIDPattern.FindStringSubmatch(frame); match != nil {
+		a.frameID = match[1]
+	}
 	a.seq++
 	seq := a.seq
 	timeout := frameAckTimeout

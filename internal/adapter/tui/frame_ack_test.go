@@ -203,3 +203,19 @@ func TestFrameAck_View(t *testing.T) {
 		t.Errorf("view changed while waiting:\n got %q\nwant %q", got, view)
 	}
 }
+
+func TestFrameAck_IgnoresRepliesToOtherFrames(t *testing.T) {
+	m, rf := newAckTestModel()
+	rf.output = "\x1b[H\x1b_Gi=5,a=T,f=32,m=0;AAAA\x1b\\"
+	m, _ = sendMsgs(t, m, runeKey("+"))
+
+	m, _ = sendMsgs(t, m, altKey("_"), runeKey("Gi=4;OK"), altKey("\\"))
+	if !m.ack.waiting {
+		t.Fatalf("a reply to image 4 ended the wait for image 5")
+	}
+
+	m, _ = sendMsgs(t, m, altKey("_"), runeKey("Gi=5;OK"), altKey("\\"))
+	if m.ack.waiting {
+		t.Errorf("the reply to image 5 did not end the wait")
+	}
+}
